@@ -2,12 +2,12 @@
 Standalone RQ Dashboard CLI.
 
 Usage:
-    rq-dashboard init                       # generate ./rq_dashboard_config.py
-    rq-dashboard run                        # auto-detects ./rq_dashboard_config.py
-    rq-dashboard run --config my_config.py
-    rq-dashboard run --config my_config.py --host 127.0.0.1 --port 8080
-    rq-dashboard createsuperuser            # add a superuser
-    rq-dashboard changepassword <username>  # reset a password
+    django-rq init                       # generate ./django_rq_config.py
+    django-rq run                        # auto-detects ./django_rq_config.py
+    django-rq run --config my_config.py
+    django-rq run --config my_config.py --host 127.0.0.1 --port 8080
+    django-rq createsuperuser            # add a superuser
+    django-rq changepassword <username>  # reset a password
 """
 
 import argparse
@@ -21,10 +21,10 @@ from django.conf import settings
 from django.core.management import call_command
 from django.core.management.utils import get_random_secret_key
 
-SAMPLE_CONFIG_FILENAME = 'rq_dashboard_config.py'
+SAMPLE_CONFIG_FILENAME = 'django_rq_config.py'
 
 SAMPLE_CONFIG_TEMPLATE = '''\
-"""Configuration for rq-dashboard. Edit the values below to match your setup.
+"""Configuration for django-rq. Edit the values below to match your setup.
 
 NOTE: this file contains a SECRET_KEY used to sign sessions and admin cookies.
 Treat it like a password — do NOT commit it to version control.
@@ -77,7 +77,7 @@ def load_config(config_path: str | Path) -> dict[str, Any]:
     if not hasattr(config_module, 'SECRET_KEY'):
         sys.exit(
             "Error: Config file must define SECRET_KEY. "
-            "Run `rq-dashboard init` to generate a fresh config with a random key."
+            "Run `django-rq init` to generate a fresh config with a random key."
         )
 
     config = {
@@ -105,17 +105,17 @@ def resolve_config_path(explicit: Optional[str]) -> Path:
         return cwd_config
 
     sys.exit(
-        "rq-dashboard requires a config file.\n"
+        "django-rq requires a config file.\n"
         "\n"
         f"It looks for `{SAMPLE_CONFIG_FILENAME}` in the current directory, "
         "or a path passed via `--config`.\n"
         "\n"
-        "To generate a starter config in this directory, run: `rq-dashboard init`"
+        "To generate a starter config in this directory, run: `django-rq init`"
     )
 
 
 def write_sample_config() -> None:
-    """Write a starter rq_dashboard_config.py into the current directory."""
+    """Write a starter django_rq_config.py into the current directory."""
     path = Path.cwd() / SAMPLE_CONFIG_FILENAME
     if path.exists():
         sys.exit(f"{path} already exists. Refusing to overwrite.")
@@ -123,13 +123,13 @@ def write_sample_config() -> None:
     body = SAMPLE_CONFIG_TEMPLATE.replace("__SECRET_KEY__", get_random_secret_key())
     path.write_text(body)
     print(f"Wrote {path}")
-    print("Edit it to point at your Redis instance(s), then run `rq-dashboard run`.")
+    print("Edit it to point at your Redis instance(s), then run `django-rq run`.")
 
 
 def configure_django(config: dict[str, Any], config_path: Path) -> None:
     """Configure Django settings programmatically."""
     state_dir = config_path.resolve().parent
-    db_path = state_dir / 'rq_dashboard.sqlite3'
+    db_path = state_dir / 'django_rq.sqlite3'
 
     debug = config.get('DEBUG', True)
 
@@ -181,7 +181,7 @@ def configure_django(config: dict[str, Any], config_path: Path) -> None:
             },
         ],
         STATIC_URL='/static/',
-        STATIC_ROOT=str(state_dir / 'rq_dashboard_static'),
+        STATIC_ROOT=str(state_dir / 'django_rq_static'),
         RQ_QUEUES=config['RQ_QUEUES'],
         RQ=config.get('RQ', {}),
         DEFAULT_AUTO_FIELD='django.db.models.BigAutoField',
@@ -249,7 +249,7 @@ def run_server(host: str, port: int) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog='rq-dashboard',
+        prog='django-rq',
         description='Run a standalone RQ Dashboard.',
     )
     subparsers = parser.add_subparsers(dest='command', metavar='<command>')
@@ -313,7 +313,7 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
 
 
 def main() -> None:
-    """Main entry point for the rq-dashboard CLI."""
+    """Main entry point for the django-rq CLI."""
     args = parse_args()
 
     if args.command is None:

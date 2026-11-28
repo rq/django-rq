@@ -109,7 +109,7 @@ class TestParseArgs(unittest.TestCase):
         self.assertEqual(args.port, 9000)
 
     def test_bare_config_rejected(self):
-        """`rq-dashboard --config x.py` (no `run` subcommand) is a parser error."""
+        """`django-rq --config x.py` (no `run` subcommand) is a parser error."""
         from django_rq.dashboard.cli import parse_args
 
         with contextlib.redirect_stderr(io.StringIO()):
@@ -120,7 +120,7 @@ class TestParseArgs(unittest.TestCase):
         from django_rq.dashboard import cli
 
         stdout = io.StringIO()
-        with patch.object(sys, 'argv', ['rq-dashboard']):
+        with patch.object(sys, 'argv', ['django-rq']):
             with contextlib.redirect_stdout(stdout):
                 with self.assertRaises(SystemExit) as exc:
                     cli.main()
@@ -240,7 +240,7 @@ class TestResolveConfigPath(unittest.TestCase):
 
             msg = str(cm.exception)
             self.assertIn("requires a config file", msg)
-            self.assertIn("rq-dashboard init", msg)
+            self.assertIn("django-rq init", msg)
 
 
 class TestPassthroughDispatch(unittest.TestCase):
@@ -251,7 +251,7 @@ class TestPassthroughDispatch(unittest.TestCase):
 
         with (
             patch.object(sys, 'argv', argv),
-            patch.object(cli, 'resolve_config_path', return_value=Path('/fake/rq_dashboard_config.py')) as resolve,
+            patch.object(cli, 'resolve_config_path', return_value=Path('/fake/django_rq_config.py')) as resolve,
             patch.object(cli, 'load_config', return_value={'RQ_QUEUES': {}, 'SECRET_KEY': 'x'}),
             patch.object(cli, 'configure_django'),
             patch.object(cli, 'call_command') as call_cmd,
@@ -260,14 +260,14 @@ class TestPassthroughDispatch(unittest.TestCase):
         return call_cmd, resolve
 
     def test_createsuperuser_invokes_call_command(self):
-        call_cmd, resolve = self._run_main(['rq-dashboard', 'createsuperuser'])
+        call_cmd, resolve = self._run_main(['django-rq', 'createsuperuser'])
         # First call is migrate; second is createsuperuser.
         self.assertEqual(call_cmd.call_args_list[0].args, ('migrate',))
         self.assertEqual(call_cmd.call_args_list[1].args, ('createsuperuser',))
         resolve.assert_called_once_with(None)
 
     def test_changepassword_passes_username(self):
-        call_cmd, resolve = self._run_main(['rq-dashboard', 'changepassword', 'alice', '--config', 'x.py'])
+        call_cmd, resolve = self._run_main(['django-rq', 'changepassword', 'alice', '--config', 'x.py'])
         self.assertEqual(call_cmd.call_args_list[0].args, ('migrate',))
         self.assertEqual(call_cmd.call_args_list[1].args, ('changepassword', 'alice'))
         resolve.assert_called_once_with('x.py')
@@ -319,4 +319,4 @@ class TestEntryPoint(unittest.TestCase):
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('usage: rq-dashboard', result.stdout)
+        self.assertIn('usage: django-rq', result.stdout)
