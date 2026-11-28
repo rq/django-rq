@@ -3,8 +3,8 @@ Standalone RQ Dashboard CLI.
 
 Usage:
     django-rq init                       # generate ./django_rq_config.py
-    django-rq run                        # auto-detects ./django_rq_config.py
-    django-rq run --config my_config.py
+    django-rq run                        # uses ./django_rq_config.py if present
+    django-rq run --redis-url redis://localhost:6379/0
     django-rq run --config my_config.py --host 127.0.0.1 --port 8080
     django-rq createsuperuser            # add a superuser
     django-rq changepassword <username>  # reset a password
@@ -12,9 +12,12 @@ Usage:
 
 import argparse
 import importlib.util
+import os
 import sys
+import tempfile
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import django
 from django.conf import settings
@@ -58,11 +61,24 @@ ALLOWED_HOSTS = ["127.0.0.1", "localhost"]  # add your hostname for remote acces
 '''
 
 
-def load_config(config_path: str | Path) -> dict[str, Any]:
-    """Load RQ configuration from a Python file."""
-    config_path = Path(config_path).resolve()
-    if not config_path.exists():
-        sys.exit(f"Error: Config file not found: {config_path}")
+CONFIG_SETTINGS = ('RQ_QUEUES', 'SECRET_KEY', 'RQ', 'DEBUG', 'ALLOWED_HOSTS')
+
+
+def load_config(explicit: str | None) -> tuple[dict[str, Any], Path | None]:
+    """Load dashboard settings from a Python file, and report which file they came from.
+
+    Without an explicit path, ./django_rq_config.py is used when it exists. Every setting
+    is optional; build_config() supplies the ones the dashboard cannot start without. The
+    path is returned because resolve_state_dir() keeps the database beside the file.
+    """
+    if explicit:
+        config_path = Path(explicit).resolve()
+        if not config_path.exists():
+            sys.exit(f"Error: Config file not found: {config_path}")
+    else:
+        config_path = (Path.cwd() / SAMPLE_CONFIG_FILENAME).resolve()
+        if not config_path.exists():
+            return {}, None
 
     spec = importlib.util.spec_from_file_location("rq_config", config_path)
     if spec is None or spec.loader is None:
@@ -71,47 +87,82 @@ def load_config(config_path: str | Path) -> dict[str, Any]:
     config_module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(config_module)
 
-    if not hasattr(config_module, 'RQ_QUEUES'):
-        sys.exit("Error: Config file must define RQ_QUEUES")
-
-    if not hasattr(config_module, 'SECRET_KEY'):
-        sys.exit(
-            "Error: Config file must define SECRET_KEY. "
-            "Run `django-rq init` to generate a fresh config with a random key."
-        )
-
-    config = {
-        'RQ_QUEUES': config_module.RQ_QUEUES,
-        'SECRET_KEY': config_module.SECRET_KEY,
-    }
-
-    if hasattr(config_module, 'RQ'):
-        config['RQ'] = config_module.RQ
-    if hasattr(config_module, 'DEBUG'):
-        config['DEBUG'] = config_module.DEBUG
-    if hasattr(config_module, 'ALLOWED_HOSTS'):
-        config['ALLOWED_HOSTS'] = config_module.ALLOWED_HOSTS
-
-    return config
+    config = {name: getattr(config_module, name) for name in CONFIG_SETTINGS if hasattr(config_module, name)}
+    return config, config_path
 
 
-def resolve_config_path(explicit: Optional[str]) -> Path:
-    """Resolve which config file to load."""
-    if explicit:
-        return Path(explicit)
+def resolve_state_dir(config_path: Path | None, env: Mapping[str, str] | None = None) -> Path:
+    """Where the dashboard keeps its database, secret key and collected static files.
 
-    cwd_config = Path.cwd() / SAMPLE_CONFIG_FILENAME
-    if cwd_config.exists():
-        return cwd_config
+    Next to the config file when there is one, otherwise ~/.django-rq, so that running
+    from different working directories reuses the same database and superuser.
+    """
+    if config_path is not None:
+        return config_path.parent
 
-    sys.exit(
-        "django-rq requires a config file.\n"
-        "\n"
-        f"It looks for `{SAMPLE_CONFIG_FILENAME}` in the current directory, "
-        "or a path passed via `--config`.\n"
-        "\n"
-        "To generate a starter config in this directory, run: `django-rq init`"
-    )
+    env = os.environ if env is None else env
+    home = env.get('HOME')
+    return (Path(home) if home else Path.home()) / '.django-rq'
+
+
+def resolve_secret_key(config: dict[str, Any], state_dir: Path) -> str:
+    """Return the configured SECRET_KEY, or generate one and store it in state_dir/secret_key.
+
+    The key is written to disk rather than kept in memory because sessions live in the
+    SQLite database: a fresh key on each start would log everyone out on restart.
+    """
+    configured = config.get('SECRET_KEY')
+    if configured:
+        return str(configured)
+
+    key_file = state_dir / 'secret_key'
+    if key_file.exists():
+        return key_file.read_text().strip()
+
+    state_dir.mkdir(parents=True, exist_ok=True)
+    key = get_random_secret_key()
+
+    # mkstemp creates the file 0600 whatever the umask, and os.link publishes it in one
+    # step without overwriting: the key is never readable by other users, and of two
+    # launches racing to generate one, the loser adopts the key the winner published.
+    fd, tmp_path = tempfile.mkstemp(dir=state_dir, prefix='secret_key.')
+    try:
+        with os.fdopen(fd, 'w') as handle:
+            handle.write(key)
+        try:
+            os.link(tmp_path, key_file)
+        except FileExistsError:
+            return key_file.read_text().strip()
+    finally:
+        os.unlink(tmp_path)
+
+    return key
+
+
+def build_config(args: argparse.Namespace, env: Mapping[str, str] | None = None) -> tuple[dict[str, Any], Path]:
+    """Collect the settings the dashboard runs on, plus the directory it stores state in.
+
+    Queues come from --redis-url when given, else from the config file's RQ_QUEUES. There
+    is no default Redis instance, so `run` needs one of the two; createsuperuser and
+    changepassword only touch the local database and run without either.
+    """
+    config, config_path = load_config(args.config)
+    state_dir = resolve_state_dir(config_path, env)
+
+    redis_url = getattr(args, 'redis_url', None)
+    if redis_url:
+        config['RQ_QUEUES'] = {'default': {'URL': redis_url}}
+    elif not config.get('RQ_QUEUES'):
+        if args.command == 'run':
+            sys.exit(
+                'Error: no Redis instance to monitor.\n'
+                'Pass --redis-url redis://localhost:6379/0, or run `django-rq init` to '
+                f'generate a {SAMPLE_CONFIG_FILENAME} and set RQ_QUEUES in it.'
+            )
+        config['RQ_QUEUES'] = {}
+
+    config['SECRET_KEY'] = resolve_secret_key(config, state_dir)
+    return config, state_dir
 
 
 def write_sample_config() -> None:
@@ -126,9 +177,9 @@ def write_sample_config() -> None:
     print("Edit it to point at your Redis instance(s), then run `django-rq run`.")
 
 
-def configure_django(config: dict[str, Any], config_path: Path) -> None:
+def configure_django(config: dict[str, Any], state_dir: Path) -> None:
     """Configure Django settings programmatically."""
-    state_dir = config_path.resolve().parent
+    state_dir.mkdir(parents=True, exist_ok=True)
     db_path = state_dir / 'django_rq.sqlite3'
 
     debug = config.get('DEBUG', True)
@@ -275,6 +326,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     run_parser.add_argument(
+        '--redis-url',
+        help=(
+            'Monitor a single queue named "default" on this Redis instance, e.g. '
+            'redis://localhost:6379/0. Replaces RQ_QUEUES from the config file; required '
+            'when there is no config file.'
+        ),
+    )
+    run_parser.add_argument(
         '--host',
         default='127.0.0.1',
         help='Host to bind the server to (default: 127.0.0.1)',
@@ -324,9 +383,8 @@ def main() -> None:
         write_sample_config()
         return
 
-    config_path = resolve_config_path(args.config)
-    config = load_config(config_path)
-    configure_django(config, config_path)
+    config, state_dir = build_config(args)
+    configure_django(config, state_dir)
     call_command('migrate', verbosity=0)
 
     if args.command == 'createsuperuser':

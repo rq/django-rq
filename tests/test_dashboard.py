@@ -1,5 +1,6 @@
 """Tests for the standalone RQ Dashboard CLI."""
 
+import argparse
 import contextlib
 import io
 import os
@@ -23,7 +24,7 @@ RQ_QUEUES = {
 
 
 class TestLoadConfig(unittest.TestCase):
-    """Tests for the load_config function."""
+    """Finding and reading the config file."""
 
     def test_load_valid_config(self):
         from django_rq.dashboard.cli import load_config
@@ -34,7 +35,8 @@ class TestLoadConfig(unittest.TestCase):
             config_path = f.name
 
         try:
-            config = load_config(config_path)
+            config, loaded_from = load_config(config_path)
+            self.assertEqual(loaded_from, Path(config_path).resolve())
             self.assertIn('RQ_QUEUES', config)
             self.assertEqual(config['RQ_QUEUES']['default']['HOST'], 'localhost')
             self.assertEqual(config['SECRET_KEY'], 'test-secret-key')
@@ -53,7 +55,7 @@ class TestLoadConfig(unittest.TestCase):
             config_path = f.name
 
         try:
-            config = load_config(config_path)
+            config, _ = load_config(config_path)
             self.assertEqual(config['RQ']['COMMIT_MODE'], 'auto')
             self.assertFalse(config['DEBUG'])
             self.assertEqual(config['ALLOWED_HOSTS'], ['example.com'])
@@ -66,21 +68,32 @@ class TestLoadConfig(unittest.TestCase):
         with self.assertRaises(SystemExit):
             load_config('/nonexistent/path/config.py')
 
-    def test_load_config_missing_required_settings(self):
+    def test_settings_are_all_optional(self):
+        """Nothing in the config file is required: the dashboard has its own defaults."""
         from django_rq.dashboard.cli import load_config
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            no_queues = Path(tmpdir) / 'no_queues.py'
-            no_queues.write_text("SECRET_KEY = 'x'\n")
-            with self.assertRaises(SystemExit) as cm:
-                load_config(no_queues)
-            self.assertIn('RQ_QUEUES', str(cm.exception))
+            empty = Path(tmpdir) / 'empty.py'
+            empty.write_text("# nothing configured\n")
+            self.assertEqual(load_config(str(empty)), ({}, empty.resolve()))
 
-            no_secret = Path(tmpdir) / 'no_secret.py'
-            no_secret.write_text("RQ_QUEUES = {'default': {'HOST': 'localhost', 'PORT': 6379, 'DB': 0}}\n")
-            with self.assertRaises(SystemExit) as cm:
-                load_config(no_secret)
-            self.assertIn('SECRET_KEY', str(cm.exception))
+    def test_discovers_config_in_cwd(self):
+        """With no --config, the file in the working directory is used if there is one."""
+        from django_rq.dashboard.cli import load_config
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            original = Path.cwd()
+            os.chdir(tmpdir)
+            try:
+                self.assertEqual(load_config(None), ({}, None))
+
+                discovered = Path(tmpdir) / 'django_rq_config.py'
+                discovered.write_text(VALID_CONFIG_BODY)
+                config, loaded_from = load_config(None)
+                self.assertEqual(loaded_from, discovered.resolve())
+                self.assertEqual(config['SECRET_KEY'], 'test-secret-key')
+            finally:
+                os.chdir(original)
 
 
 class TestParseArgs(unittest.TestCase):
@@ -101,12 +114,15 @@ class TestParseArgs(unittest.TestCase):
     def test_run_with_all_options(self):
         from django_rq.dashboard.cli import parse_args
 
-        args = parse_args(['run', '--config', 'test.py', '--host', 'localhost', '--port', '9000'])
+        args = parse_args(
+            ['run', '--config', 'test.py', '--host', 'localhost', '--port', '9000', '--redis-url', 'redis://h:6379/2']
+        )
 
         self.assertEqual(args.command, 'run')
         self.assertEqual(args.config, 'test.py')
         self.assertEqual(args.host, 'localhost')
         self.assertEqual(args.port, 9000)
+        self.assertEqual(args.redis_url, 'redis://h:6379/2')
 
     def test_bare_config_rejected(self):
         """`django-rq --config x.py` (no `run` subcommand) is a parser error."""
@@ -201,48 +217,6 @@ class TestInit(unittest.TestCase):
             self.assertEqual(existing.read_text(), "# pre-existing user file\n")
 
 
-class TestResolveConfigPath(unittest.TestCase):
-    """Tests for the config-path resolution helper."""
-
-    def test_explicit_wins(self):
-        from django_rq.dashboard.cli import resolve_config_path
-
-        path = resolve_config_path('/some/explicit/path.py')
-        self.assertEqual(path, Path('/some/explicit/path.py'))
-
-    def test_picks_up_cwd_config(self):
-        from django_rq.dashboard.cli import SAMPLE_CONFIG_FILENAME, resolve_config_path
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            (Path(tmpdir) / SAMPLE_CONFIG_FILENAME).write_text("# placeholder\n")
-
-            original = Path.cwd()
-            os.chdir(tmpdir)
-            try:
-                path = resolve_config_path(None)
-            finally:
-                os.chdir(original)
-
-            self.assertEqual(path.name, SAMPLE_CONFIG_FILENAME)
-            self.assertEqual(path.parent.resolve(), Path(tmpdir).resolve())
-
-    def test_no_config_exits_with_helpful_message(self):
-        from django_rq.dashboard.cli import resolve_config_path
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            original = Path.cwd()
-            os.chdir(tmpdir)
-            try:
-                with self.assertRaises(SystemExit) as cm:
-                    resolve_config_path(None)
-            finally:
-                os.chdir(original)
-
-            msg = str(cm.exception)
-            self.assertIn("requires a config file", msg)
-            self.assertIn("django-rq init", msg)
-
-
 class TestPassthroughDispatch(unittest.TestCase):
     """`createsuperuser` / `changepassword` dispatch via call_command."""
 
@@ -251,26 +225,29 @@ class TestPassthroughDispatch(unittest.TestCase):
 
         with (
             patch.object(sys, 'argv', argv),
-            patch.object(cli, 'resolve_config_path', return_value=Path('/fake/django_rq_config.py')) as resolve,
-            patch.object(cli, 'load_config', return_value={'RQ_QUEUES': {}, 'SECRET_KEY': 'x'}),
+            patch.object(
+                cli,
+                'load_config',
+                return_value=({'RQ_QUEUES': {}, 'SECRET_KEY': 'x'}, Path('/fake/django_rq_config.py')),
+            ) as load,
             patch.object(cli, 'configure_django'),
             patch.object(cli, 'call_command') as call_cmd,
         ):
             cli.main()
-        return call_cmd, resolve
+        return call_cmd, load
 
     def test_createsuperuser_invokes_call_command(self):
-        call_cmd, resolve = self._run_main(['django-rq', 'createsuperuser'])
+        call_cmd, load = self._run_main(['django-rq', 'createsuperuser'])
         # First call is migrate; second is createsuperuser.
         self.assertEqual(call_cmd.call_args_list[0].args, ('migrate',))
         self.assertEqual(call_cmd.call_args_list[1].args, ('createsuperuser',))
-        resolve.assert_called_once_with(None)
+        load.assert_called_once_with(None)
 
     def test_changepassword_passes_username(self):
-        call_cmd, resolve = self._run_main(['django-rq', 'changepassword', 'alice', '--config', 'x.py'])
+        call_cmd, load = self._run_main(['django-rq', 'changepassword', 'alice', '--config', 'x.py'])
         self.assertEqual(call_cmd.call_args_list[0].args, ('migrate',))
         self.assertEqual(call_cmd.call_args_list[1].args, ('changepassword', 'alice'))
-        resolve.assert_called_once_with('x.py')
+        load.assert_called_once_with('x.py')
 
 
 class TestURLConfiguration(unittest.TestCase):
@@ -320,3 +297,105 @@ class TestEntryPoint(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('usage: django-rq', result.stdout)
+
+
+class TestBuildConfig(unittest.TestCase):
+    """Where `django-rq run` gets its queues, secret key and state directory."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name) / 'home'
+        self.work = Path(tmp.name) / 'work'
+        self.home.mkdir()
+        self.work.mkdir()
+        self.env = {'HOME': str(self.home)}
+
+        # The secret key's permissions must not depend on the umask it is written under.
+        self.addCleanup(os.umask, os.umask(0o000))
+
+        # Run from an empty directory so a stray ./django_rq_config.py is never picked up.
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.work)
+
+    def _args(self, **kwargs):
+        kwargs.setdefault('command', 'run')
+        kwargs.setdefault('config', None)
+        kwargs.setdefault('redis_url', None)
+        return argparse.Namespace(**kwargs)
+
+    def _config_file(self, body=VALID_CONFIG_BODY):
+        path = self.home / 'django_rq_config.py'
+        path.write_text(body)
+        return str(path)
+
+    def test_queue_source_precedence(self):
+        from django_rq.dashboard.cli import build_config
+
+        flag = {'default': {'URL': 'redis://elsewhere:6379/3'}}
+        config_file = self._config_file()
+
+        config, _ = build_config(self._args(redis_url='redis://elsewhere:6379/3'), env=self.env)
+        self.assertEqual(config['RQ_QUEUES'], flag)
+
+        config, _ = build_config(self._args(config=config_file), env=self.env)
+        self.assertEqual(config['RQ_QUEUES']['default']['HOST'], 'localhost')
+
+        config, _ = build_config(self._args(config=config_file, redis_url='redis://elsewhere:6379/3'), env=self.env)
+        self.assertEqual(config['RQ_QUEUES'], flag)
+
+    def test_queue_source_is_required_to_run(self):
+        from django_rq.dashboard.cli import build_config
+
+        with self.assertRaises(SystemExit) as caught:
+            build_config(self._args(), env=self.env)
+        self.assertIn('--redis-url', str(caught.exception))
+
+        # The user-management commands only touch the local database.
+        config, _ = build_config(self._args(command='createsuperuser'), env=self.env)
+        self.assertEqual(config['RQ_QUEUES'], {})
+
+    def test_state_dir_location(self):
+        from django_rq.dashboard.cli import build_config
+
+        _, state_dir = build_config(self._args(redis_url='redis://localhost:6379/0'), env=self.env)
+        self.assertEqual(state_dir, self.home / '.django-rq')
+
+        # With a config file the state sits beside it, so each project keeps its own database.
+        _, state_dir = build_config(self._args(config=self._config_file()), env=self.env)
+        self.assertEqual(state_dir, self.home.resolve())
+
+    def test_secret_key_from_config_file_wins(self):
+        from django_rq.dashboard.cli import build_config
+
+        config, _ = build_config(self._args(config=self._config_file()), env=self.env)
+
+        self.assertEqual(config['SECRET_KEY'], 'test-secret-key')
+        self.assertFalse((self.home / 'secret_key').exists())
+
+    def test_generated_secret_key_is_stored_and_reused(self):
+        from django_rq.dashboard.cli import build_config
+
+        config, state_dir = build_config(self._args(redis_url='redis://localhost:6379/0'), env=self.env)
+        key_file = state_dir / 'secret_key'
+
+        self.assertTrue(config['SECRET_KEY'])
+        self.assertEqual(key_file.read_text(), config['SECRET_KEY'])
+        self.assertEqual(key_file.stat().st_mode & 0o777, 0o600)
+
+        # Sessions live in SQLite, so a restart has to reuse the same key.
+        again, _ = build_config(self._args(redis_url='redis://localhost:6379/0'), env=self.env)
+        self.assertEqual(again['SECRET_KEY'], config['SECRET_KEY'])
+
+    def test_racing_launch_adopts_the_published_key(self):
+        from django_rq.dashboard import cli
+
+        def publish_rival_key(source, target):
+            Path(target).write_text('rival-key')
+            raise FileExistsError(target)
+
+        with patch.object(cli.os, 'link', side_effect=publish_rival_key):
+            config, state_dir = cli.build_config(self._args(redis_url='redis://localhost:6379/0'), env=self.env)
+
+        self.assertEqual(config['SECRET_KEY'], 'rival-key')
+        self.assertEqual(sorted(p.name for p in state_dir.iterdir()), ['secret_key'])
