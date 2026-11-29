@@ -635,13 +635,49 @@ class ViewTest(DjangoRQTestCase):
         self.assertNotIn(finished_job.id, FinishedJobRegistry(queue.name, queue.connection).get_job_ids())
 
     def test_clear_queue(self):
-        """Test that the queue clear actually clears the queue."""
+        """Empty Queue shows what will be deleted and only clears on the typed queue name."""
         queue = get_queue('django_rq_test')
         queue_index = get_queue_index('django_rq_test')
         job = queue.enqueue(access_self)
-        self.client.post(reverse('admin:django_rq_clear', args=[queue_index]), {'post': 'yes'})
+        url = reverse('admin:django_rq_clear', args=[queue_index])
+
+        # The confirmation page names the queue, its connection and the number of jobs at stake.
+        response = self.client.get(url)
+        self.assertEqual(response.context['num_jobs'], 1)
+        self.assertContains(response, response.context['connection_kwargs']['host'])
+        self.assertContains(response, 'name="queue_name"')
+        self.assertIsNone(response.context['confirm_error'])
+
+        # A wrong name leaves the queue alone and re-renders the page with an error.
+        response = self.client.post(url, {'queue_name': 'not-the-queue-name'})
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNotNone(response.context['confirm_error'])
+        self.assertIn(job.id, queue.job_ids)
+
+        self.client.post(url, {'queue_name': queue.name})
         self.assertFalse(Job.exists(job.id, connection=queue.connection))
         self.assertNotIn(job.id, queue.job_ids)
+
+    def test_delete_failed_jobs(self):
+        """Delete All shows the failed job count and only deletes on the typed queue name."""
+        queue = get_queue('django_rq_test')
+        queue_index = get_queue_index('django_rq_test')
+        job = queue.enqueue(access_self)
+        FailedJobRegistry(queue.name, queue.connection).add(job, 2)
+        url = reverse('admin:django_rq_delete_failed_jobs', args=[queue_index])
+
+        response = self.client.get(url)
+        self.assertEqual(response.context['total_jobs'], 1)
+        self.assertContains(response, response.context['connection_kwargs']['host'])
+        self.assertContains(response, 'name="queue_name"')
+
+        response = self.client.post(url, {'queue_name': 'not-the-queue-name'})
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNotNone(response.context['confirm_error'])
+        self.assertTrue(Job.exists(job.id, connection=queue.connection))
+
+        self.client.post(url, {'queue_name': queue.name})
+        self.assertFalse(Job.exists(job.id, connection=queue.connection))
 
     def test_finished_jobs(self):
         """Ensure that finished jobs page works properly."""
