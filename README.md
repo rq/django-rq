@@ -116,9 +116,9 @@ equivalent of `RQ_QUEUES = {"default": {"URL": ...}}`. Use a config file to watc
 queue names, or more than one. There is no default Redis instance: `run` needs either the
 flag or a config file.
 
-On first run you'll be prompted to create a superuser; the dashboard is then available at
-`http://127.0.0.1:8000/`. Use `--host` and `--port` to bind elsewhere, e.g.
-`django-rq run --host 127.0.0.1 --port 8080`.
+`run` needs a superuser to log in with, so create one first with
+`django-rq createsuperuser`. The dashboard is then available at `http://127.0.0.1:8000/`.
+Use `--host` and `--port` to bind elsewhere, e.g. `django-rq run --host 127.0.0.1 --port 8080`.
 
 Without a config file, the dashboard keeps its SQLite database and a generated
 `SECRET_KEY` in `~/.django-rq/`, so the superuser you create is reused next time wherever
@@ -151,8 +151,8 @@ you may want to set:
   `django_rq_config.py` to version control.
 - **`ALLOWED_HOSTS`** — defaults to `["127.0.0.1", "localhost"]`. Set it if you reach the
   dashboard through another hostname.
-- **`DEBUG`** — defaults to `True`. Set to `False` when exposing the dashboard beyond
-  local development.
+- **`DEBUG`** — defaults to `False`. Only turn it on for local troubleshooting: Django's
+  debug error page shows `RQ_QUEUES`, including any password in a Redis URL.
 - **`RQ`** — the global RQ options a Django project sets under `RQ`, e.g.
   `DEFAULT_RESULT_TTL`.
 

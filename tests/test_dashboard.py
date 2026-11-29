@@ -11,6 +11,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+
 VALID_CONFIG_BODY = """
 SECRET_KEY = 'test-secret-key'
 RQ_QUEUES = {
@@ -248,6 +251,18 @@ class TestPassthroughDispatch(unittest.TestCase):
         self.assertEqual(call_cmd.call_args_list[0].args, ('migrate',))
         self.assertEqual(call_cmd.call_args_list[1].args, ('changepassword', 'alice'))
         load.assert_called_once_with('x.py')
+
+
+class TestRequireSuperuser(TestCase):
+    def test_exits_with_hint_unless_a_superuser_exists(self):
+        from django_rq.dashboard.cli import require_superuser
+
+        with self.assertRaises(SystemExit) as cm:
+            require_superuser()
+        self.assertIn('django-rq createsuperuser', str(cm.exception.code))
+
+        get_user_model().objects.create_superuser('admin', 'admin@example.com', 'password')
+        require_superuser()
 
 
 class TestURLConfiguration(unittest.TestCase):

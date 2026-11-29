@@ -182,7 +182,8 @@ def configure_django(config: dict[str, Any], state_dir: Path) -> None:
     state_dir.mkdir(parents=True, exist_ok=True)
     db_path = state_dir / 'django_rq.sqlite3'
 
-    debug = config.get('DEBUG', True)
+    # Off by default: Django's debug error page lists RQ_QUEUES, and its Redis URLs can carry passwords.
+    debug = config.get('DEBUG', False)
 
     # Default to localhost only for security. Users can override in config
     # if they need to access the dashboard from other hosts.
@@ -243,38 +244,12 @@ def configure_django(config: dict[str, Any], state_dir: Path) -> None:
     django.setup()
 
 
-def check_or_create_superuser() -> None:
-    """Check if superuser exists, prompt to create one if not."""
+def require_superuser() -> None:
+    """Exit with a hint when no superuser exists, since nobody could log in to the dashboard."""
     from django.contrib.auth import get_user_model
-    from django.core.management.base import CommandError
 
-    User = get_user_model()
-
-    if User.objects.filter(is_superuser=True).exists():
-        return
-
-    print("=" * 70)
-    print("No superuser found. You need to create one to access the dashboard.")
-    print("=" * 70)
-    print()
-
-    try:
-        call_command('createsuperuser', interactive=True)
-        print()
-        print("✓ Superuser created successfully!")
-        print()
-    except KeyboardInterrupt:
-        print("\n\nSuperuser creation cancelled.")
-        print("You need a superuser account to access the dashboard.")
-        sys.exit(1)
-    except CommandError as e:
-        print(f"\n✗ Error creating superuser: {e}")
-        print("\nPlease run the command again to retry.")
-        sys.exit(1)
-    except Exception as e:
-        print(f"\n✗ Unexpected error: {e}")
-        print("\nPlease run the command again to retry.")
-        sys.exit(1)
+    if not get_user_model().objects.filter(is_superuser=True).exists():
+        sys.exit("Error: no superuser exists, run `django-rq createsuperuser` (with the same --config, if you use one)")
 
 
 def collect_static_files() -> None:
@@ -397,7 +372,7 @@ def main() -> None:
 
     # args.command == 'run'
     collect_static_files()
-    check_or_create_superuser()
+    require_superuser()
     run_server(args.host, args.port)
 
 
