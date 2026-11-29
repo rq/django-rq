@@ -6,18 +6,22 @@ Usage:
     django-rq run                        # uses ./django_rq_config.py if present
     django-rq run --redis-url redis://localhost:6379/0
     django-rq run --config my_config.py --host 127.0.0.1 --port 8080
-    django-rq createsuperuser            # add a superuser
-    django-rq changepassword <username>  # reset a password
+    django-rq run --auth django          # sign in with Django users instead of a sign-in link
+    django-rq createsuperuser            # add a superuser (for --auth django)
+    django-rq changepassword <username>  # reset a password (for --auth django)
 """
 
 import argparse
 import importlib.util
+import logging
 import os
+import secrets
 import sys
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import django
 from django.conf import settings
@@ -143,13 +147,13 @@ def discover_queues(redis_url: str) -> dict[str, dict[str, str]]:
     return {name: {'URL': redis_url} for name in names or ['default']}
 
 
-def build_config(args: argparse.Namespace, env: Mapping[str, str] | None = None) -> tuple[dict[str, Any], Path]:
-    """Return the dashboard settings and state directory.
+def build_config(args: argparse.Namespace, env: Mapping[str, str] | None = None) -> tuple[dict[str, Any], Path | None]:
+    """Return the dashboard settings and state directory, which `--auth link` doesn't have.
 
     Queues come from --redis-url, else the config file's RQ_QUEUES; only `run` needs them.
     """
+    env = os.environ if env is None else env
     config, config_path = load_config(args.config)
-    state_dir = resolve_state_dir(config_path, env)
 
     redis_url = getattr(args, 'redis_url', None)
     if redis_url:
@@ -159,7 +163,19 @@ def build_config(args: argparse.Namespace, env: Mapping[str, str] | None = None)
             sys.exit("Error: no queues configured, pass --redis-url or set RQ_QUEUES (see `django-rq init`)")
         config['RQ_QUEUES'] = {}
 
-    config['SECRET_KEY'] = resolve_secret_key(config, state_dir)
+    # createsuperuser and changepassword have no --auth: they only make sense with the database.
+    config['AUTH'] = getattr(args, 'auth', 'django')
+    env_secret_key = env.get('DJANGO_RQ_SECRET_KEY')
+
+    if config['AUTH'] == 'link':
+        # Nothing is written to disk. Sessions are signed cookies, so a key made on each start
+        # only means signing in again after a restart.
+        config['TOKEN'] = env.get('DJANGO_RQ_TOKEN') or secrets.token_urlsafe(32)
+        config['SECRET_KEY'] = env_secret_key or config.get('SECRET_KEY') or get_random_secret_key()
+        return config, None
+
+    state_dir = resolve_state_dir(config_path, env)
+    config['SECRET_KEY'] = env_secret_key or resolve_secret_key(config, state_dir)
     return config, state_dir
 
 
@@ -174,20 +190,55 @@ def write_sample_config() -> None:
     print(f"Wrote {path}; set RQ_QUEUES in it, then run `django-rq run`")
 
 
-def configure_django(config: dict[str, Any], state_dir: Path) -> None:
-    """Configure Django settings programmatically."""
-    state_dir.mkdir(parents=True, exist_ok=True)
-    db_path = state_dir / 'django_rq.sqlite3'
+def build_settings(config: dict[str, Any], state_dir: Path | None) -> dict[str, Any]:
+    """Return the Django settings for the dashboard."""
+    link_auth = config['AUTH'] == 'link'
 
-    # Off by default: the debug error page shows RQ_QUEUES, including passwords in Redis URLs.
-    debug = config.get('DEBUG', False)
-    allowed_hosts = config.get('ALLOWED_HOSTS', ['127.0.0.1', 'localhost'])
+    middleware = [
+        'django.middleware.security.SecurityMiddleware',
+        'django.contrib.sessions.middleware.SessionMiddleware',
+        'django.middleware.common.CommonMiddleware',
+        'django.middleware.csrf.CsrfViewMiddleware',
+        'django.contrib.auth.middleware.AuthenticationMiddleware',
+        'django.contrib.messages.middleware.MessageMiddleware',
+    ]
 
-    settings.configure(
-        DEBUG=debug,
-        ALLOWED_HOSTS=allowed_hosts,
+    if link_auth:
+        middleware.insert(
+            middleware.index('django.contrib.auth.middleware.AuthenticationMiddleware') + 1,
+            'django_rq.dashboard.middleware.DashboardAuthMiddleware',
+        )
+        mode_settings: dict[str, Any] = {
+            'ROOT_URLCONF': 'django_rq.dashboard.link_urls',
+            # The dummy backend: any query raises, since `--auth link` has no tables.
+            'DATABASES': {},
+            'SESSION_ENGINE': 'django.contrib.sessions.backends.signed_cookies',
+            'MESSAGE_STORAGE': 'django.contrib.messages.storage.cookie.CookieStorage',
+            'DJANGO_RQ_TOKEN': config['TOKEN'],
+        }
+    else:
+        if state_dir is None:
+            raise ValueError('django mode keeps its database in a state directory')
+        mode_settings = {
+            'ROOT_URLCONF': 'django_rq.dashboard.urls',
+            'DATABASES': {
+                'default': {
+                    'ENGINE': 'django.db.backends.sqlite3',
+                    'NAME': str(state_dir / 'django_rq.sqlite3'),
+                }
+            },
+            'LOGIN_URL': '/admin/login/',
+            'LOGIN_REDIRECT_URL': '/',
+        }
+
+    return dict(
+        # Off by default: the debug error page shows RQ_QUEUES, including passwords in Redis URLs.
+        DEBUG=config.get('DEBUG', False),
+        ALLOWED_HOSTS=config.get('ALLOWED_HOSTS', ['127.0.0.1', 'localhost']),
         SECRET_KEY=config['SECRET_KEY'],
-        ROOT_URLCONF='django_rq.dashboard.urls',
+        # Keeps a token in the address bar from reaching other sites in the Referer header.
+        SECURE_REFERRER_POLICY='no-referrer',
+        MIDDLEWARE=middleware,
         INSTALLED_APPS=[
             'django.contrib.contenttypes',
             'django.contrib.admin',
@@ -196,20 +247,6 @@ def configure_django(config: dict[str, Any], state_dir: Path) -> None:
             'django.contrib.sessions',
             'django.contrib.staticfiles',
             'django_rq',
-        ],
-        DATABASES={
-            'default': {
-                'ENGINE': 'django.db.backends.sqlite3',
-                'NAME': str(db_path),
-            }
-        },
-        MIDDLEWARE=[
-            'django.middleware.security.SecurityMiddleware',
-            'django.contrib.sessions.middleware.SessionMiddleware',
-            'django.middleware.common.CommonMiddleware',
-            'django.middleware.csrf.CsrfViewMiddleware',
-            'django.contrib.auth.middleware.AuthenticationMiddleware',
-            'django.contrib.messages.middleware.MessageMiddleware',
         ],
         TEMPLATES=[
             {
@@ -227,15 +264,37 @@ def configure_django(config: dict[str, Any], state_dir: Path) -> None:
             },
         ],
         STATIC_URL='/static/',
-        STATIC_ROOT=str(state_dir / 'django_rq_static'),
         RQ_QUEUES=config['RQ_QUEUES'],
         RQ=config.get('RQ', {}),
         DEFAULT_AUTO_FIELD='django.db.models.BigAutoField',
-        LOGIN_URL='/admin/login/',
-        LOGIN_REDIRECT_URL='/',
+        **mode_settings,
     )
 
+
+def configure_django(config: dict[str, Any], state_dir: Path | None) -> None:
+    """Configure Django settings programmatically."""
+    if state_dir is not None:
+        state_dir.mkdir(parents=True, exist_ok=True)
+
+    settings.configure(**build_settings(config, state_dir))
     django.setup()
+
+    if config['AUTH'] == 'link':
+        # Imported after setup: the middleware module imports auth models.
+        from django_rq.dashboard.middleware import RedactTokenFilter
+
+        # runserver logs every request line, query string included, through this logger.
+        logging.getLogger('django.server').addFilter(RedactTokenFilter())
+
+
+def dashboard_url(host: str, port: int, token: str) -> str:
+    """Return the sign-in link printed by `django-rq run --auth link`."""
+    # A wildcard bind address isn't one a browser can open.
+    if host in ('0.0.0.0', '::'):
+        host = '127.0.0.1'
+    if ':' in host:
+        host = f'[{host}]'
+    return f'http://{host}:{port}/?{urlencode({"token": token})}'
 
 
 def require_superuser() -> None:
@@ -246,18 +305,13 @@ def require_superuser() -> None:
         sys.exit("Error: no superuser exists, run `django-rq createsuperuser` (with the same --config, if you use one)")
 
 
-def collect_static_files() -> None:
-    """Collect static files if not in DEBUG mode."""
-    if not settings.DEBUG:
-        call_command('collectstatic', '--no-input', verbosity=0)
-
-
 def run_server(host: str, port: int) -> None:
     """Run the Django development server."""
     # runserver prints the URL and how to quit.
     print("WARNING: do not expose this dashboard directly to the public internet.")
 
-    # --insecure makes runserver serve static files when DEBUG is off.
+    # --insecure makes runserver serve static files when DEBUG is off. They come straight from the
+    # app directories through the staticfiles finders, so collectstatic isn't needed.
     if settings.DEBUG:
         call_command('runserver', f'{host}:{port}', use_reloader=False)
     else:
@@ -299,6 +353,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=8000,
         help='Port to bind the server to (default: 8000)',
     )
+    run_parser.add_argument(
+        '--auth',
+        choices=['link', 'django'],
+        default='link',
+        help=(
+            'link (default): sign in with the link printed at startup, no database or user needed. '
+            'django: sign in with a Django superuser (see createsuperuser).'
+        ),
+    )
 
     create_parser = subparsers.add_parser(
         'createsuperuser',
@@ -335,7 +398,8 @@ def main() -> None:
 
     config, state_dir = build_config(args)
     configure_django(config, state_dir)
-    call_command('migrate', verbosity=0)
+    if config['AUTH'] == 'django':
+        call_command('migrate', verbosity=0)
 
     if args.command == 'createsuperuser':
         call_command('createsuperuser')
@@ -346,8 +410,10 @@ def main() -> None:
         return
 
     # args.command == 'run'
-    collect_static_files()
-    require_superuser()
+    if config['AUTH'] == 'django':
+        require_superuser()
+    else:
+        print(f"Sign-in link: {dashboard_url(args.host, args.port, config['TOKEN'])}")
     run_server(args.host, args.port)
 
 
