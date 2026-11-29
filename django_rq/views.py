@@ -642,16 +642,24 @@ def requeue_job_view(request: HttpRequest, queue_index: int, job_id: str) -> Htt
 @staff_member_required
 def clear_queue(request: HttpRequest, queue_index: int) -> HttpResponse:
     queue = get_queue_by_index(queue_index)
+    confirm_error = None
 
     if request.method == 'POST':
-        queue.empty()
-        messages.info(request, f'You have successfully cleared the queue {queue.name}')
-        return redirect(rq_viewname(request, "jobs"), queue_index)
+        # The typed queue name is the confirmation. Checked here and not only in the
+        # browser, since the deletion is unrecoverable and this URL can be posted to directly.
+        if request.POST.get('queue_name', '').strip() == queue.name:
+            queue.empty()
+            messages.info(request, f'You have successfully cleared the queue {queue.name}')
+            return redirect(rq_viewname(request, "jobs"), queue_index)
+        confirm_error = f'Type "{queue.name}" to confirm.'
 
     context_data = {
         **each_context(request),
         'queue_index': queue_index,
         'queue': queue,
+        'num_jobs': queue.count,
+        'connection_kwargs': get_displayable_connection_kwargs(queue),
+        'confirm_error': confirm_error,
     }
     return render(request, 'django_rq/clear_queue.html', context_data)
 
@@ -691,24 +699,30 @@ def requeue_all(request: HttpRequest, queue_index: int) -> HttpResponse:
 def delete_failed_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
     queue = get_queue_by_index(queue_index)
     registry = FailedJobRegistry(queue=queue)
+    confirm_error = None
 
     if request.method == 'POST':
-        job_ids = registry.get_job_ids()
-        jobs = Job.fetch_many(job_ids, connection=queue.connection)
-        count = 0
-        for job in jobs:
-            if job:
-                job.delete()
-                count += 1
+        # See clear_queue: the typed queue name is the confirmation, enforced server side.
+        if request.POST.get('queue_name', '').strip() == queue.name:
+            job_ids = registry.get_job_ids()
+            jobs = Job.fetch_many(job_ids, connection=queue.connection)
+            count = 0
+            for job in jobs:
+                if job:
+                    job.delete()
+                    count += 1
 
-        messages.info(request, 'You have successfully deleted %d jobs!' % count)
-        return redirect(rq_viewname(request, "home"))
+            messages.info(request, 'You have successfully deleted %d jobs!' % count)
+            return redirect(rq_viewname(request, "home"))
+        confirm_error = f'Type "{queue.name}" to confirm.'
 
     context_data = {
         **each_context(request),
         'queue_index': queue_index,
         'queue': queue,
         'total_jobs': len(registry),
+        'connection_kwargs': get_displayable_connection_kwargs(queue),
+        'confirm_error': confirm_error,
     }
 
     return render(request, 'django_rq/clear_failed_queue.html', context_data)
