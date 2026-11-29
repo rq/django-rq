@@ -23,14 +23,17 @@ import django
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.utils import get_random_secret_key
+from redis.exceptions import RedisError
+from rq import Queue
+
+from django_rq.connection_utils import get_redis_connection
 
 SAMPLE_CONFIG_FILENAME = 'django_rq_config.py'
 
 SAMPLE_CONFIG_TEMPLATE = '''\
-"""Configuration for django-rq. Edit the values below to match your setup.
+"""Configuration for django-rq.
 
-NOTE: this file contains a SECRET_KEY used to sign sessions and admin cookies.
-Treat it like a password — do NOT commit it to version control.
+SECRET_KEY signs login sessions: treat it like a password and don't commit this file.
 """
 
 SECRET_KEY = "__SECRET_KEY__"
@@ -39,9 +42,7 @@ RQ_QUEUES = {
     "default": {
         "URL": "redis://localhost:6379/0",
     },
-    # Add as many queues as you want. Each entry can use a URL (recommended,
-    # works with most hosted Redis providers) or explicit HOST/PORT/DB fields.
-    #
+    # Each queue takes a URL or HOST/PORT/DB fields.
     # "high": {
     #     "URL": "redis://:password@redis.example.com:6380/0",
     #     "SSL": True,
@@ -65,11 +66,9 @@ CONFIG_SETTINGS = ('RQ_QUEUES', 'SECRET_KEY', 'RQ', 'DEBUG', 'ALLOWED_HOSTS')
 
 
 def load_config(explicit: str | None) -> tuple[dict[str, Any], Path | None]:
-    """Load dashboard settings from a Python file, and report which file they came from.
+    """Return the settings in the config file and its path, or ({}, None) without one.
 
-    Without an explicit path, ./django_rq_config.py is used when it exists. Every setting
-    is optional; build_config() supplies the ones the dashboard cannot start without. The
-    path is returned because resolve_state_dir() keeps the database beside the file.
+    Without an explicit path, ./django_rq_config.py is used if it exists.
     """
     if explicit:
         config_path = Path(explicit).resolve()
@@ -92,11 +91,7 @@ def load_config(explicit: str | None) -> tuple[dict[str, Any], Path | None]:
 
 
 def resolve_state_dir(config_path: Path | None, env: Mapping[str, str] | None = None) -> Path:
-    """Where the dashboard keeps its database, secret key and collected static files.
-
-    Next to the config file when there is one, otherwise ~/.django-rq, so that running
-    from different working directories reuses the same database and superuser.
-    """
+    """Where the database, secret key and static files live: beside the config file, else ~/.django-rq."""
     if config_path is not None:
         return config_path.parent
 
@@ -106,10 +101,9 @@ def resolve_state_dir(config_path: Path | None, env: Mapping[str, str] | None = 
 
 
 def resolve_secret_key(config: dict[str, Any], state_dir: Path) -> str:
-    """Return the configured SECRET_KEY, or generate one and store it in state_dir/secret_key.
+    """Return the configured SECRET_KEY, or one stored in state_dir/secret_key.
 
-    The key is written to disk rather than kept in memory because sessions live in the
-    SQLite database: a fresh key on each start would log everyone out on restart.
+    The key is persisted because a new one on each start would log everyone out.
     """
     configured = config.get('SECRET_KEY')
     if configured:
@@ -122,9 +116,8 @@ def resolve_secret_key(config: dict[str, Any], state_dir: Path) -> str:
     state_dir.mkdir(parents=True, exist_ok=True)
     key = get_random_secret_key()
 
-    # mkstemp creates the file 0600 whatever the umask, and os.link publishes it in one
-    # step without overwriting: the key is never readable by other users, and of two
-    # launches racing to generate one, the loser adopts the key the winner published.
+    # mkstemp creates the file 0600; os.link publishes it without overwriting, so a
+    # launch that loses a race adopts the winner's key.
     fd, tmp_path = tempfile.mkstemp(dir=state_dir, prefix='secret_key.')
     try:
         with os.fdopen(fd, 'w') as handle:
@@ -139,26 +132,31 @@ def resolve_secret_key(config: dict[str, Any], state_dir: Path) -> str:
     return key
 
 
-def build_config(args: argparse.Namespace, env: Mapping[str, str] | None = None) -> tuple[dict[str, Any], Path]:
-    """Collect the settings the dashboard runs on, plus the directory it stores state in.
+def discover_queues(redis_url: str) -> dict[str, dict[str, str]]:
+    """Return an RQ_QUEUES entry for each queue registered on this Redis."""
+    try:
+        with get_redis_connection({'URL': redis_url}) as connection:
+            names = [queue.name for queue in Queue.all(connection=connection)]
+    except (RedisError, ValueError) as e:
+        sys.exit(f"Error: can't read queues from --redis-url: {e}")
+    # RQ registers a queue on its first enqueue, so a fresh Redis has none yet.
+    return {name: {'URL': redis_url} for name in names or ['default']}
 
-    Queues come from --redis-url when given, else from the config file's RQ_QUEUES. There
-    is no default Redis instance, so `run` needs one of the two; createsuperuser and
-    changepassword only touch the local database and run without either.
+
+def build_config(args: argparse.Namespace, env: Mapping[str, str] | None = None) -> tuple[dict[str, Any], Path]:
+    """Return the dashboard settings and state directory.
+
+    Queues come from --redis-url, else the config file's RQ_QUEUES; only `run` needs them.
     """
     config, config_path = load_config(args.config)
     state_dir = resolve_state_dir(config_path, env)
 
     redis_url = getattr(args, 'redis_url', None)
     if redis_url:
-        config['RQ_QUEUES'] = {'default': {'URL': redis_url}}
+        config['RQ_QUEUES'] = discover_queues(redis_url)
     elif not config.get('RQ_QUEUES'):
         if args.command == 'run':
-            sys.exit(
-                'Error: no Redis instance to monitor.\n'
-                'Pass --redis-url redis://localhost:6379/0, or run `django-rq init` to '
-                f'generate a {SAMPLE_CONFIG_FILENAME} and set RQ_QUEUES in it.'
-            )
+            sys.exit("Error: no queues configured, pass --redis-url or set RQ_QUEUES (see `django-rq init`)")
         config['RQ_QUEUES'] = {}
 
     config['SECRET_KEY'] = resolve_secret_key(config, state_dir)
@@ -169,12 +167,11 @@ def write_sample_config() -> None:
     """Write a starter django_rq_config.py into the current directory."""
     path = Path.cwd() / SAMPLE_CONFIG_FILENAME
     if path.exists():
-        sys.exit(f"{path} already exists. Refusing to overwrite.")
+        sys.exit(f"Error: {path} already exists")
 
     body = SAMPLE_CONFIG_TEMPLATE.replace("__SECRET_KEY__", get_random_secret_key())
     path.write_text(body)
-    print(f"Wrote {path}")
-    print("Edit it to point at your Redis instance(s), then run `django-rq run`.")
+    print(f"Wrote {path}; set RQ_QUEUES in it, then run `django-rq run`")
 
 
 def configure_django(config: dict[str, Any], state_dir: Path) -> None:
@@ -182,11 +179,8 @@ def configure_django(config: dict[str, Any], state_dir: Path) -> None:
     state_dir.mkdir(parents=True, exist_ok=True)
     db_path = state_dir / 'django_rq.sqlite3'
 
-    # Off by default: Django's debug error page lists RQ_QUEUES, and its Redis URLs can carry passwords.
+    # Off by default: the debug error page shows RQ_QUEUES, including passwords in Redis URLs.
     debug = config.get('DEBUG', False)
-
-    # Default to localhost only for security. Users can override in config
-    # if they need to access the dashboard from other hosts.
     allowed_hosts = config.get('ALLOWED_HOSTS', ['127.0.0.1', 'localhost'])
 
     settings.configure(
@@ -245,7 +239,7 @@ def configure_django(config: dict[str, Any], state_dir: Path) -> None:
 
 
 def require_superuser() -> None:
-    """Exit with a hint when no superuser exists, since nobody could log in to the dashboard."""
+    """Exit when no superuser exists, since nobody could log in."""
     from django.contrib.auth import get_user_model
 
     if not get_user_model().objects.filter(is_superuser=True).exists():
@@ -260,13 +254,10 @@ def collect_static_files() -> None:
 
 def run_server(host: str, port: int) -> None:
     """Run the Django development server."""
-    print(f"Starting RQ Dashboard at http://{host}:{port}/")
+    # runserver prints the URL and how to quit.
     print("WARNING: do not expose this dashboard directly to the public internet.")
-    print("Press Ctrl+C to stop.")
-    print()
 
-    # Use --insecure flag to serve static files even when DEBUG=False.
-    # This is acceptable for a standalone dashboard tool.
+    # --insecure makes runserver serve static files when DEBUG is off.
     if settings.DEBUG:
         call_command('runserver', f'{host}:{port}', use_reloader=False)
     else:
@@ -279,6 +270,7 @@ def build_parser() -> argparse.ArgumentParser:
         description='Run a standalone RQ Dashboard.',
     )
     subparsers = parser.add_subparsers(dest='command', metavar='<command>')
+    config_help = f'Config file (default: ./{SAMPLE_CONFIG_FILENAME} if present).'
 
     subparsers.add_parser(
         'init',
@@ -288,25 +280,12 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser = subparsers.add_parser(
         'run',
         help='Start the dashboard development server.',
-        description=(
-            "Start the dashboard development server. "
-            "For public access, put a production web server in front of it."
-        ),
+        description='Start the dashboard development server. For public access, put a web server in front of it.',
     )
-    run_parser.add_argument(
-        '--config',
-        '-c',
-        help=(
-            f'Path to a Python config file. Defaults to ./{SAMPLE_CONFIG_FILENAME} if present in the current directory.'
-        ),
-    )
+    run_parser.add_argument('--config', '-c', help=config_help)
     run_parser.add_argument(
         '--redis-url',
-        help=(
-            'Monitor a single queue named "default" on this Redis instance, e.g. '
-            'redis://localhost:6379/0. Replaces RQ_QUEUES from the config file; required '
-            'when there is no config file.'
-        ),
+        help='Redis to monitor, e.g. redis://localhost:6379/0. Its queues are found at startup. Overrides RQ_QUEUES.',
     )
     run_parser.add_argument(
         '--host',
@@ -319,10 +298,6 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=8000,
         help='Port to bind the server to (default: 8000)',
-    )
-
-    config_help = (
-        f'Path to a Python config file. Defaults to ./{SAMPLE_CONFIG_FILENAME} if present in the current directory.'
     )
 
     create_parser = subparsers.add_parser(

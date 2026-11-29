@@ -30,13 +30,12 @@ from .connection_utils import (
     ConnectionType,
     SentinelAddress,
     TCPAddress,
-    get_connection,
     get_connection_groups,
     get_connection_identity,
     get_connection_label,
 )
 from .cron import DjangoCronScheduler
-from .queues import RQ_SCHEDULER_INSTALLED, get_queue_by_index, get_scheduler
+from .queues import RQ_SCHEDULER_INSTALLED, get_queue, get_scheduler
 from .settings import get_queues_list, get_queues_map
 from .templatetags.django_rq import to_localtime
 
@@ -125,7 +124,7 @@ def get_displayable_connection_kwargs(obj: Queue | CronScheduler) -> dict[str, A
 def get_statistics(run_maintenance_tasks: bool = False) -> dict[str, list[dict[str, Any]]]:
     queues = []
     for index, config in enumerate(get_queues_list()):
-        queue = get_queue_by_index(index)
+        queue = get_queue(config['name'])
         connection = queue.connection
 
         if run_maintenance_tasks:
@@ -154,7 +153,6 @@ def get_statistics(run_maintenance_tasks: bool = False) -> dict[str, list[dict[s
             'scheduler_pid': get_scheduler_pid(queue),
         }
 
-        connection = get_connection(queue.name)
         queue_data['workers'] = Worker.count(queue=queue)
 
         finished_job_registry = FinishedJobRegistry(queue.name, connection)

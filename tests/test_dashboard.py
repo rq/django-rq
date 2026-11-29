@@ -13,6 +13,10 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from redis import Redis
+from rq import Queue
+
+from tests.redis_config import REDIS_CONFIG_1
 
 VALID_CONFIG_BODY = """
 SECRET_KEY = 'test-secret-key'
@@ -325,6 +329,7 @@ class TestBuildConfig(unittest.TestCase):
         self.home.mkdir()
         self.work.mkdir()
         self.env = {'HOME': str(self.home)}
+        self.redis_url = f'redis://{REDIS_CONFIG_1.host}:{REDIS_CONFIG_1.port}/{REDIS_CONFIG_1.db}'
 
         # The secret key's permissions must not depend on the umask it is written under.
         self.addCleanup(os.umask, os.umask(0o000))
@@ -347,17 +352,32 @@ class TestBuildConfig(unittest.TestCase):
     def test_queue_source_precedence(self):
         from django_rq.dashboard.cli import build_config
 
-        flag = {'default': {'URL': 'redis://elsewhere:6379/3'}}
+        flag = {'default': {'URL': self.redis_url}}
         config_file = self._config_file()
 
-        config, _ = build_config(self._args(redis_url='redis://elsewhere:6379/3'), env=self.env)
+        config, _ = build_config(self._args(redis_url=self.redis_url), env=self.env)
         self.assertEqual(config['RQ_QUEUES'], flag)
 
         config, _ = build_config(self._args(config=config_file), env=self.env)
         self.assertEqual(config['RQ_QUEUES']['default']['HOST'], 'localhost')
 
-        config, _ = build_config(self._args(config=config_file, redis_url='redis://elsewhere:6379/3'), env=self.env)
+        config, _ = build_config(self._args(config=config_file, redis_url=self.redis_url), env=self.env)
         self.assertEqual(config['RQ_QUEUES'], flag)
+
+    def test_redis_url_queues_are_discovered(self):
+        from django_rq.dashboard.cli import build_config
+
+        connection = Redis.from_url(self.redis_url)
+        self.addCleanup(connection.flushdb)
+        for name in ('high', 'low'):
+            Queue(name, connection=connection).enqueue('os.getcwd')
+
+        config, _ = build_config(self._args(redis_url=self.redis_url), env=self.env)
+        self.assertEqual(config['RQ_QUEUES'], {'high': {'URL': self.redis_url}, 'low': {'URL': self.redis_url}})
+
+        with self.assertRaises(SystemExit) as caught:
+            build_config(self._args(redis_url='redis://localhost:1/0'), env=self.env)
+        self.assertIn("can't read queues", str(caught.exception))
 
     def test_queue_source_is_required_to_run(self):
         from django_rq.dashboard.cli import build_config
@@ -373,7 +393,7 @@ class TestBuildConfig(unittest.TestCase):
     def test_state_dir_location(self):
         from django_rq.dashboard.cli import build_config
 
-        _, state_dir = build_config(self._args(redis_url='redis://localhost:6379/0'), env=self.env)
+        _, state_dir = build_config(self._args(redis_url=self.redis_url), env=self.env)
         self.assertEqual(state_dir, self.home / '.django-rq')
 
         # With a config file the state sits beside it, so each project keeps its own database.
@@ -391,7 +411,7 @@ class TestBuildConfig(unittest.TestCase):
     def test_generated_secret_key_is_stored_and_reused(self):
         from django_rq.dashboard.cli import build_config
 
-        config, state_dir = build_config(self._args(redis_url='redis://localhost:6379/0'), env=self.env)
+        config, state_dir = build_config(self._args(redis_url=self.redis_url), env=self.env)
         key_file = state_dir / 'secret_key'
 
         self.assertTrue(config['SECRET_KEY'])
@@ -399,7 +419,7 @@ class TestBuildConfig(unittest.TestCase):
         self.assertEqual(key_file.stat().st_mode & 0o777, 0o600)
 
         # Sessions live in SQLite, so a restart has to reuse the same key.
-        again, _ = build_config(self._args(redis_url='redis://localhost:6379/0'), env=self.env)
+        again, _ = build_config(self._args(redis_url=self.redis_url), env=self.env)
         self.assertEqual(again['SECRET_KEY'], config['SECRET_KEY'])
 
     def test_racing_launch_adopts_the_published_key(self):
@@ -410,7 +430,7 @@ class TestBuildConfig(unittest.TestCase):
             raise FileExistsError(target)
 
         with patch.object(cli.os, 'link', side_effect=publish_rival_key):
-            config, state_dir = cli.build_config(self._args(redis_url='redis://localhost:6379/0'), env=self.env)
+            config, state_dir = cli.build_config(self._args(redis_url=self.redis_url), env=self.env)
 
         self.assertEqual(config['SECRET_KEY'], 'rival-key')
         self.assertEqual(sorted(p.name for p in state_dir.iterdir()), ['secret_key'])
