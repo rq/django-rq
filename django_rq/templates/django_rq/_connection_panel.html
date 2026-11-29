@@ -1,0 +1,11 @@
+{% comment %}
+The Redis connection card, shared by every page that names a connection. Expects
+`connection_kwargs` from utils.get_displayable_connection_kwargs. Deliberately holds
+nothing queue-specific: the cron scheduler page has no queue in context.
+{% endcomment %}
+<div class="rq-panel">
+    <div class="rq-panel-header">Connection</div>
+    <div class="rq-panel-body">
+        {% include "django_rq/_connection_fields.html" %}
+    </div>
+</div>

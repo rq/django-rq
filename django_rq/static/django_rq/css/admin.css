@@ -298,6 +298,13 @@ html[data-theme="dark"] {
     font-weight: 700;
 }
 .rq-callout-error .rq-callout-eyebrow { color: var(--error-fg); }
+.rq-callout-body {
+    padding: 12px 16px;
+    color: var(--body-fg);
+}
+.rq-callout-body > :first-child { margin-top: 0; }
+.rq-callout-body > :last-child { margin-bottom: 0; }
+.rq-callout-body ul { margin: 0; padding-left: 18px; }
 .rq-callout-pre {
     margin: 0;
     padding: 12px 16px;
@@ -333,6 +340,13 @@ html[data-theme="dark"] {
 }
 .rq-changelist-header h1 { margin: 0; }
 .rq-changelist-header .object-tools { margin: 0; }
+
+/* ── 6b. Confirmation pages ────────────────────────────────────── */
+/* A destructive confirmation reads as a narrow column of separate cards rather than one
+   full-width block: the queue it names, then the warning, then the confirm field, each
+   its own card with air between them. */
+.rq-confirm { max-width: 620px; }
+.rq-confirm > .rq-panel { margin-bottom: 16px; }
 
 /* ── 7. Utilities ──────────────────────────────────────────────── */
 .rq-mono   { font-family: var(--rq-mono); }

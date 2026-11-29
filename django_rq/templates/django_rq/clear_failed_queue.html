@@ -2,42 +2,79 @@
 
 {% load static django_rq %}
 
+{% block title %}Delete all failed jobs in {{ queue.name }} {{ block.super }}{% endblock %}
+
+{% block bodyclass %}{{ block.super }} delete-confirmation{% endblock %}
+
 {% block extrastyle %}
     {{ block.super }}
-    <style>
-        .data {
-            display: inline-block;
-            float: left;
-            width: 80%;
-        }
-    </style>
     <link href="{% static 'admin/css/forms.css' %}" type="text/css" rel="stylesheet">
+    <link href="{% static 'django_rq/css/admin.css' %}" type="text/css" rel="stylesheet">
+{% endblock %}
+
+{% block extrahead %}
+    {{ block.super }}
+    <script src="{% static 'django_rq/js/confirm_queue_name.js' %}"></script>
 {% endblock %}
 
 {% block breadcrumbs %}
     <div class="breadcrumbs">
         <a href="{% url 'admin:index' %}">Home</a> &rsaquo;
         <a href="{% rq_url 'home' %}">Django RQ</a> &rsaquo;
-        <a href = "{% rq_url 'queue_details' queue_index %}">{{ queue.name }}</a> &rsaquo;
+        <a href="{% rq_url 'queue_details' queue_index %}">{{ queue.name }}</a> &rsaquo;
         Delete All
     </div>
 {% endblock %}
 
-{% block content_title %}<h1>Are you sure?</h1>{% endblock %}
+{% block content_title %}<h1>Delete all failed jobs in {{ queue.name }}?</h1>{% endblock %}
 
 {% block content %}
 
-<div id="content-main">
-    <p>
-        Are you sure you want to delete {{ total_jobs }} failed job{{ total_jobs|pluralize }} in the <a href = "{% rq_url 'queue_details' queue_index %}">{{ queue.name }}</a> queue?
-        This action can not be undone.
-    </p>
-    <form action="" method="post">
-        {% csrf_token %}
-        <div>
-            <input type="submit" value="Yes, I'm sure" />
+<div id="content-main" class="rq-confirm">
+
+    {% include "django_rq/_connection_panel.html" %}
+
+    {% if total_jobs %}
+        <div class="rq-callout rq-callout-error">
+            <div class="rq-callout-head">
+                <div class="rq-callout-eyebrow">This cannot be undone</div>
+            </div>
+            <div class="rq-callout-body">
+                <ul>
+                    <li>
+                        Deletes all failed jobs and their results — <strong>{{ total_jobs }}</strong> right now,
+                        plus anything that fails before you confirm.
+                    </li>
+                    <li>They can no longer be requeued or inspected.</li>
+                    <li>Queued, started, scheduled, deferred and finished jobs are untouched.</li>
+                </ul>
+            </div>
         </div>
-    </form>
+
+        <form action="" method="post">
+            {% csrf_token %}
+            {% if confirm_error %}
+                <ul class="errorlist"><li>{{ confirm_error }}</li></ul>
+            {% endif %}
+            <p>
+                <label for="rq-confirm-queue-name">
+                    Type <strong class="rq-mono">{{ queue.name }}</strong> to confirm:
+                </label>
+                <br>
+                <input type="text" name="queue_name" id="rq-confirm-queue-name"
+                       data-rq-confirm-value="{{ queue.name }}" required
+                       autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+            </p>
+            <div class="submit-row">
+                <input type="submit" value="Yes, delete all failed jobs">
+                <a href="{% rq_url 'failed_jobs' queue_index %}" class="cancel-link">No, take me back</a>
+            </div>
+        </form>
+    {% else %}
+        <p class="rq-quiet">No failed jobs to delete.</p>
+        <p><a href="{% rq_url 'failed_jobs' queue_index %}">Back to failed jobs</a></p>
+    {% endif %}
+
 </div>
 
 {% endblock %}
