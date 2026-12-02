@@ -3,7 +3,6 @@ import uuid
 from datetime import datetime
 from unittest import mock
 
-from django.conf import settings
 from django.contrib.auth.models import User
 from django.test import override_settings
 from django.test.client import Client
@@ -18,12 +17,13 @@ from rq.registry import (
 )
 
 from django_rq import get_queue
+from django_rq.connection_utils import get_connection_groups
 from django_rq.workers import get_worker
 
 from .base import DjangoRQTestCase
 from .fixtures import access_self, failing_job, say_hello
 from .redis_config import REDIS_CONFIG_1
-from .utils import get_queue_index
+from .utils import get_connection_index
 
 
 @override_settings(RQ={'AUTOCOMMIT': True})
@@ -42,38 +42,46 @@ class ViewTest(DjangoRQTestCase):
         """Jobs in queue are displayed properly"""
         queue = get_queue('default')
         job = queue.enqueue(access_self)
-        queue_index = get_queue_index('default')
-        response = self.client.get(reverse('admin:django_rq_jobs', args=[queue_index]))
+        connection_index = get_connection_index('default')
+        response = self.client.get(reverse('admin:django_rq_jobs', args=[connection_index, 'default']))
         self.assertEqual(response.context['jobs'], [job])
 
     def test_queue_details(self):
         """Queue detail page renders queue summary with safe connection kwargs."""
         queue = get_queue('default')
         queue.enqueue(access_self)
-        queue_index = get_queue_index('default')
+        connection_index = get_connection_index('default')
 
-        response = self.client.get(reverse('admin:django_rq_queue_details', args=[queue_index]))
+        response = self.client.get(reverse('admin:django_rq_queue_details', args=[connection_index, 'default']))
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context['queue'], queue)
-        self.assertEqual(response.context['queue_index'], queue_index)
+        self.assertEqual(response.context['connection_index'], connection_index)
         self.assertEqual(response.context['num_jobs'], 1)
         self.assertIn('host', response.context['connection_kwargs'])
         self.assertNotIn('password', response.context['connection_kwargs'])
 
-    def test_queue_details_404_for_missing_queue(self):
-        """Queue detail page returns 404 when queue does not exist."""
-        queue_count = len(settings.RQ_QUEUES)
-        response = self.client.get(reverse('admin:django_rq_queue_details', args=[queue_count]))
-        self.assertEqual(response.status_code, 404)
+    def test_queue_views_404_for_unknown_queue(self):
+        """Queue views 404 for a bad connection index or a queue not configured on that connection."""
+        # `test` is configured, but on REDIS_CONFIG_2 rather than `default`'s REDIS_CONFIG_1.
+        default_connection = get_connection_index('default')
+        self.assertNotEqual(get_connection_index('test'), default_connection)
+        # Every queue view resolves its queue through the same helper, so one view covers them.
+        for args in (
+            [default_connection, 'test'],
+            [default_connection, 'not-configured'],
+            [len(get_connection_groups()), 'default'],
+        ):
+            response = self.client.get(reverse('admin:django_rq_queue_details', args=args))
+            self.assertEqual(response.status_code, 404, args)
 
     def test_job_details(self):
         """Job data is displayed properly"""
         queue = get_queue('default')
         job = queue.enqueue(access_self)
-        queue_index = get_queue_index('default')
+        connection_index = get_connection_index('default')
 
-        url = reverse('admin:django_rq_job_detail', args=[queue_index, job.id])
+        url = reverse('admin:django_rq_job_detail', args=[connection_index, 'default', job.id])
         response = self.client.get(url)
         self.assertEqual(response.context['job'], job)
 
@@ -88,11 +96,11 @@ class ViewTest(DjangoRQTestCase):
         from rq.webhook import Webhook
 
         queue = get_queue('default')
-        queue_index = get_queue_index('default')
+        connection_index = get_connection_index('default')
 
         webhook = Webhook('https://example.com/hook', 'finished', method='POST', timeout=30)
         job = queue.enqueue(access_self, webhooks=[webhook])
-        response = self.client.get(reverse('admin:django_rq_job_detail', args=[queue_index, job.id]))
+        response = self.client.get(reverse('admin:django_rq_job_detail', args=[connection_index, 'default', job.id]))
         self.assertContains(response, 'Webhooks')
         self.assertContains(response, 'https://example.com/hook')
         self.assertContains(response, 'finished')
@@ -100,7 +108,9 @@ class ViewTest(DjangoRQTestCase):
 
         # A job without webhooks doesn't render the panel
         plain_job = queue.enqueue(access_self)
-        response = self.client.get(reverse('admin:django_rq_job_detail', args=[queue_index, plain_job.id]))
+        response = self.client.get(
+            reverse('admin:django_rq_job_detail', args=[connection_index, 'default', plain_job.id])
+        )
         self.assertNotContains(response, 'Webhooks')
 
     @override_settings(RQ={'COMMIT_MODE': 'auto'})
@@ -109,17 +119,21 @@ class ViewTest(DjangoRQTestCase):
         from rq.rate_limit import RateLimit
 
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
 
         job = queue.enqueue(access_self, rate_limit=RateLimit('reports', 2))
-        response = self.client.get(reverse('admin:django_rq_job_detail', args=[queue_index, job.id]))
+        response = self.client.get(
+            reverse('admin:django_rq_job_detail', args=[connection_index, 'django_rq_test', job.id])
+        )
         self.assertContains(response, 'Rate limit')
         self.assertContains(response, 'reports')
         self.assertContains(response, 'Configured concurrency')
 
         # A job without a rate limit doesn't render the rows
         plain_job = queue.enqueue(access_self)
-        response = self.client.get(reverse('admin:django_rq_job_detail', args=[queue_index, plain_job.id]))
+        response = self.client.get(
+            reverse('admin:django_rq_job_detail', args=[connection_index, 'django_rq_test', plain_job.id])
+        )
         self.assertNotContains(response, 'Rate limit')
 
     def _enqueue_rate_limited(self, concurrency, count, key='reports'):
@@ -129,7 +143,7 @@ class ViewTest(DjangoRQTestCase):
         queue = get_queue('django_rq_test')
         rate_limit = RateLimit(key, concurrency)
         jobs = [queue.enqueue(access_self, rate_limit=rate_limit) for _ in range(count)]
-        url = reverse('admin:django_rq_rate_limit_detail', args=[get_queue_index('django_rq_test'), key])
+        url = reverse('admin:django_rq_rate_limit_detail', args=[get_connection_index('django_rq_test'), key])
         return url, RateLimitRegistry(key, queue.connection), jobs
 
     @override_settings(
@@ -167,7 +181,7 @@ class ViewTest(DjangoRQTestCase):
         self.assertContains(response, '2 of 2')
 
         content = response.content.decode()
-        detail_url = reverse('admin:django_rq_rate_limit_detail', args=[rate_limit['queue_index'], 'reports'])
+        detail_url = reverse('admin:django_rq_rate_limit_detail', args=[rate_limit['connection_index'], 'reports'])
         self.assertEqual(rate_limit['url'], detail_url)
         # Exactly once: queues sharing a connection must not each contribute a row.
         self.assertEqual(content.count(f'href="{detail_url}"'), 1)
@@ -224,7 +238,7 @@ class ViewTest(DjangoRQTestCase):
     def test_rate_limit_detail(self):
         """Each tab lists its own jobs, and anything but `waiting` falls back to holding"""
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
         # concurrency=1: the first job takes the only slot, the second waits for it.
         url, _, (slot_holder, waiting_job) = self._enqueue_rate_limited(concurrency=1, count=2)
 
@@ -235,8 +249,10 @@ class ViewTest(DjangoRQTestCase):
         # Both counts render on either tab, so the tabs and the summary box always agree
         self.assertEqual(response.context['slot_holder_count'], 1)
         self.assertEqual(response.context['waiting_count'], 1)
-        # Jobs link through their own queue, which here is the one in the URL
-        self.assertEqual(response.context['jobs'][0]['queue_index'], queue_index)
+        # Jobs link through their own queue
+        self.assertContains(
+            response, reverse('admin:django_rq_job_detail', args=[connection_index, 'django_rq_test', slot_holder.id])
+        )
         self.assertContains(response, 'tests.fixtures.access_self')
 
         response = self.client.get(url, {'tab': 'waiting'})
@@ -327,18 +343,31 @@ class ViewTest(DjangoRQTestCase):
         from rq.rate_limit import RateLimit
 
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
         queue.enqueue(access_self, rate_limit=RateLimit('reports', 1))
 
-        unknown = reverse('admin:django_rq_rate_limit_detail', args=[queue_index, 'nope'])
+        unknown = reverse('admin:django_rq_rate_limit_detail', args=[connection_index, 'nope'])
         self.assertEqual(self.client.get(unknown).status_code, 404)
         # `rq:rl:reports:allowed` is an existing sorted set, so reading it as this key's config
         # hash would raise WRONGTYPE if membership weren't checked first.
-        clashing = reverse('admin:django_rq_rate_limit_detail', args=[queue_index, 'reports:allowed'])
+        clashing = reverse('admin:django_rq_rate_limit_detail', args=[connection_index, 'reports:allowed'])
         self.assertEqual(self.client.get(clashing).status_code, 404)
 
-        missing_queue = reverse('admin:django_rq_rate_limit_detail', args=[len(settings.RQ_QUEUES), 'reports'])
-        self.assertEqual(self.client.get(missing_queue).status_code, 404)
+        missing_connection = reverse(
+            'admin:django_rq_rate_limit_detail', args=[len(get_connection_groups()), 'reports']
+        )
+        self.assertEqual(self.client.get(missing_connection).status_code, 404)
+
+    @override_settings(RQ={'COMMIT_MODE': 'auto'})
+    def test_rate_limit_detail_links_origin_only_on_same_connection(self):
+        """A job links to its origin queue only when that queue is configured on the job's connection"""
+        url, _, (local_job, foreign_job) = self._enqueue_rate_limited(concurrency=2, count=2)
+        # `test` is configured, but on another Redis database than the one this job lives on.
+        get_queue('django_rq_test').connection.hset(foreign_job.key, 'origin', 'test')
+
+        response = self.client.get(url)
+        origin_by_id = {job['id']: job['origin_configured'] for job in response.context['jobs']}
+        self.assertEqual(origin_by_id, {local_job.id: True, foreign_job.id: False})
 
     @override_settings(RQ={'COMMIT_MODE': 'auto'})
     def test_rate_limit_key_is_only_linked_while_its_registry_exists(self):
@@ -346,11 +375,11 @@ class ViewTest(DjangoRQTestCase):
         from rq.rate_limit import RateLimit, RateLimitRegistry
 
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
         job = queue.enqueue(access_self, rate_limit=RateLimit('reports', 1))
 
-        url = reverse('admin:django_rq_job_detail', args=[queue_index, job.id])
-        rate_limit_url = reverse('admin:django_rq_rate_limit_detail', args=[queue_index, 'reports'])
+        url = reverse('admin:django_rq_job_detail', args=[connection_index, 'django_rq_test', job.id])
+        rate_limit_url = reverse('admin:django_rq_rate_limit_detail', args=[connection_index, 'reports'])
         self.assertContains(self.client.get(url), rate_limit_url)
 
         queue.connection.srem(RateLimitRegistry.rl_keys_key, 'reports')
@@ -364,16 +393,18 @@ class ViewTest(DjangoRQTestCase):
         from rq.rate_limit import RateLimit
 
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
 
         queue.enqueue(access_self, rate_limit=RateLimit('tenant/42', 1))
-        url = reverse('admin:django_rq_rate_limit_detail', args=[queue_index, 'tenant/42'])
+        url = reverse('admin:django_rq_rate_limit_detail', args=[connection_index, 'tenant/42'])
         self.assertEqual(self.client.get(url).context['rate_limit_key'], 'tenant/42')
 
         # A newline can't be reversed into a path, so job detail still renders, just without
         # the link, rather than raising NoReverseMatch.
         job = queue.enqueue(access_self, rate_limit=RateLimit('two\nlines', 1))
-        response = self.client.get(reverse('admin:django_rq_job_detail', args=[queue_index, job.id]))
+        response = self.client.get(
+            reverse('admin:django_rq_job_detail', args=[connection_index, 'django_rq_test', job.id])
+        )
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.context['rate_limit_url'])
 
@@ -381,31 +412,33 @@ class ViewTest(DjangoRQTestCase):
         """Job with results is displayed properly"""
         queue = get_queue('default')
         job = queue.enqueue(access_self)
-        queue_index = get_queue_index('default')
+        connection_index = get_connection_index('default')
         worker = get_worker('default')
         worker.work(burst=True)
         result = job.results()[0]
-        url = reverse('admin:django_rq_job_detail', args=[queue_index, job.id])
+        url = reverse('admin:django_rq_job_detail', args=[connection_index, 'default', job.id])
         response = self.client.get(url)
         assert result.id
         self.assertContains(response, 'Result')
         self.assertContains(response, 'Type')
         self.assertContains(response, 'Started')
-        self.assertContains(response, reverse('admin:django_rq_result_detail', args=[queue_index, job.id, result.id]))
+        self.assertContains(
+            response, reverse('admin:django_rq_result_detail', args=[connection_index, 'default', job.id, result.id])
+        )
         self.assertContains(response, result.id)
         self.assertContains(response, result.type.name)
 
     def test_result_details(self):
         """Result detail page shows successful and failed results and 404s"""
         queue = get_queue('default')
-        queue_index = get_queue_index('default')
+        connection_index = get_connection_index('default')
         worker = get_worker('default')
 
         job = queue.enqueue(access_self)
         worker.work(burst=True)
         result = job.results()[0]
 
-        url = reverse('admin:django_rq_result_detail', args=[queue_index, job.id, result.id])
+        url = reverse('admin:django_rq_result_detail', args=[connection_index, 'default', job.id, result.id])
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, 200)
@@ -416,7 +449,10 @@ class ViewTest(DjangoRQTestCase):
         worker.work(burst=True)
         failed_result = failed_job_instance.results()[0]
 
-        url = reverse('admin:django_rq_result_detail', args=[queue_index, failed_job_instance.id, failed_result.id])
+        url = reverse(
+            'admin:django_rq_result_detail',
+            args=[connection_index, 'default', failed_job_instance.id, failed_result.id],
+        )
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, 200)
@@ -425,23 +461,25 @@ class ViewTest(DjangoRQTestCase):
         self.assertContains(response, failed_result.worker_name)
         self.assertContains(response, escape(failed_result.exc_string), html=True)
 
-        url = reverse('admin:django_rq_result_detail', args=[queue_index, job.id, 'missing-result-id'])
+        url = reverse('admin:django_rq_result_detail', args=[connection_index, 'default', job.id, 'missing-result-id'])
         response = self.client.get(url)
         self.assertEqual(response.status_code, 404)
 
-        url = reverse('admin:django_rq_result_detail', args=[queue_index, 'missing-job-id', 'missing-result-id'])
+        url = reverse(
+            'admin:django_rq_result_detail', args=[connection_index, 'default', 'missing-job-id', 'missing-result-id']
+        )
         response = self.client.get(url)
         self.assertEqual(response.status_code, 404)
 
     def test_job_details_on_deleted_dependency(self):
         """Page doesn't crash even if job.dependency has been deleted"""
         queue = get_queue('default')
-        queue_index = get_queue_index('default')
+        connection_index = get_connection_index('default')
 
         job = queue.enqueue(access_self)
         second_job = queue.enqueue(access_self, depends_on=job)
         job.delete()
-        url = reverse('admin:django_rq_job_detail', args=[queue_index, second_job.id])
+        url = reverse('admin:django_rq_job_detail', args=[connection_index, 'default', second_job.id])
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, second_job._dependency_id)
@@ -449,13 +487,13 @@ class ViewTest(DjangoRQTestCase):
     def test_job_details_with_dependents(self):
         """Dependents are shown on job detail page, deleted dependents show as Deleted"""
         queue = get_queue('default')
-        queue_index = get_queue_index('default')
+        connection_index = get_connection_index('default')
 
         job = queue.enqueue(say_hello)
         second_job = queue.enqueue(say_hello, depends_on=job)
         third_job = queue.enqueue(say_hello, depends_on=job)
 
-        url = reverse('admin:django_rq_job_detail', args=[queue_index, job.id])
+        url = reverse('admin:django_rq_job_detail', args=[connection_index, 'default', job.id])
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, second_job.id)
@@ -475,13 +513,15 @@ class ViewTest(DjangoRQTestCase):
         Ensure that a failed job gets requeued when rq_requeue_job is called
         """
         queue = get_queue('default')
-        queue_index = get_queue_index('default')
+        connection_index = get_connection_index('default')
         job = queue.enqueue(failing_job)
         worker = get_worker('default')
         worker.work(burst=True)
         job.refresh()
         self.assertTrue(job.is_failed)
-        self.client.post(reverse('admin:django_rq_requeue_job', args=[queue_index, job.id]), {'requeue': 'Requeue'})
+        self.client.post(
+            reverse('admin:django_rq_requeue_job', args=[connection_index, 'default', job.id]), {'requeue': 'Requeue'}
+        )
         self.assertIn(job, queue.jobs)
         job.delete()
 
@@ -490,16 +530,16 @@ class ViewTest(DjangoRQTestCase):
         Ensure that requeuing all failed job work properly
         """
         queue = get_queue('default')
-        queue_index = get_queue_index('default')
+        connection_index = get_connection_index('default')
         queue.enqueue(failing_job)
         queue.enqueue(failing_job)
         worker = get_worker('default')
         worker.work(burst=True)
 
-        response = self.client.get(reverse('admin:django_rq_requeue_all', args=[queue_index]))
+        response = self.client.get(reverse('admin:django_rq_requeue_all', args=[connection_index, 'default']))
         self.assertEqual(response.context['total_jobs'], 2)
         # After requeue_all is called, jobs are enqueued
-        response = self.client.post(reverse('admin:django_rq_requeue_all', args=[queue_index]))
+        response = self.client.post(reverse('admin:django_rq_requeue_all', args=[connection_index, 'default']))
         self.assertEqual(len(queue), 2)
 
     def test_requeue_all_if_deleted_job(self):
@@ -507,18 +547,18 @@ class ViewTest(DjangoRQTestCase):
         Ensure that requeuing all failed job work properly
         """
         queue = get_queue('default')
-        queue_index = get_queue_index('default')
+        connection_index = get_connection_index('default')
         job = queue.enqueue(failing_job)
         queue.enqueue(failing_job)
         worker = get_worker('default')
         worker.work(burst=True)
 
-        response = self.client.get(reverse('admin:django_rq_requeue_all', args=[queue_index]))
+        response = self.client.get(reverse('admin:django_rq_requeue_all', args=[connection_index, 'default']))
         self.assertEqual(response.context['total_jobs'], 2)
         job.delete()
 
         # After requeue_all is called, jobs are enqueued
-        response = self.client.post(reverse('admin:django_rq_requeue_all', args=[queue_index]))
+        response = self.client.post(reverse('admin:django_rq_requeue_all', args=[connection_index, 'default']))
         self.assertEqual(len(queue), 1)
 
     def test_delete_job(self):
@@ -527,15 +567,17 @@ class ViewTest(DjangoRQTestCase):
         deleted from Queue.
         """
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
         job = queue.enqueue(access_self)
-        self.client.post(reverse('admin:django_rq_delete_job', args=[queue_index, job.id]), {'post': 'yes'})
+        self.client.post(
+            reverse('admin:django_rq_delete_job', args=[connection_index, 'django_rq_test', job.id]), {'post': 'yes'}
+        )
         self.assertFalse(Job.exists(job.id, connection=queue.connection))
         self.assertNotIn(job.id, queue.job_ids)
 
     def test_action_delete_jobs(self):
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
 
         # enqueue some jobs
         job_ids = []
@@ -545,7 +587,8 @@ class ViewTest(DjangoRQTestCase):
 
         # remove those jobs using view
         self.client.post(
-            reverse('admin:django_rq_actions', args=[queue_index]), {'action': 'delete', 'job_ids': job_ids}
+            reverse('admin:django_rq_actions', args=[connection_index, 'django_rq_test']),
+            {'action': 'delete', 'job_ids': job_ids},
         )
 
         # check if jobs are removed
@@ -555,12 +598,12 @@ class ViewTest(DjangoRQTestCase):
 
     def test_confirm_action_filters_missing_jobs(self):
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
         job = queue.enqueue(access_self)
         missing_job_id = str(uuid.uuid4())
 
         response = self.client.post(
-            reverse('admin:django_rq_confirm_action', args=[queue_index]),
+            reverse('admin:django_rq_confirm_action', args=[connection_index, 'django_rq_test']),
             {'action': 'delete', '_selected_action': [job.id, missing_job_id]},
         )
 
@@ -572,7 +615,7 @@ class ViewTest(DjangoRQTestCase):
 
     def test_enqueue_jobs(self):
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
 
         # enqueue some jobs that depends on other
         previous_job = None
@@ -586,7 +629,9 @@ class ViewTest(DjangoRQTestCase):
         self.assertIsNone(last_job.enqueued_at)
 
         # We want to force-enqueue this job
-        response = self.client.post(reverse('admin:django_rq_enqueue_job', args=[queue_index, last_job.id]))
+        response = self.client.post(
+            reverse('admin:django_rq_enqueue_job', args=[connection_index, 'django_rq_test', last_job.id])
+        )
 
         # Check that job is updated correctly
         last_job = queue.fetch_job(last_job.id)
@@ -596,7 +641,7 @@ class ViewTest(DjangoRQTestCase):
 
     def test_action_requeue_jobs(self):
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
 
         # enqueue some jobs that will fail
         jobs = []
@@ -622,7 +667,8 @@ class ViewTest(DjangoRQTestCase):
 
         # renqueue failed and finished jobs via the bulk action
         self.client.post(
-            reverse('admin:django_rq_actions', args=[queue_index]), {'action': 'requeue', 'job_ids': job_ids}
+            reverse('admin:django_rq_actions', args=[connection_index, 'django_rq_test']),
+            {'action': 'requeue', 'job_ids': job_ids},
         )
 
         # check if we requeue all failed jobs
@@ -637,9 +683,9 @@ class ViewTest(DjangoRQTestCase):
     def test_clear_queue(self):
         """Empty Queue shows what will be deleted and only clears on the typed queue name."""
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
         job = queue.enqueue(access_self)
-        url = reverse('admin:django_rq_clear', args=[queue_index])
+        url = reverse('admin:django_rq_clear', args=[connection_index, 'django_rq_test'])
 
         # The confirmation page names the queue, its connection and the number of jobs at stake.
         response = self.client.get(url)
@@ -661,10 +707,10 @@ class ViewTest(DjangoRQTestCase):
     def test_delete_failed_jobs(self):
         """Delete All shows the failed job count and only deletes on the typed queue name."""
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
         job = queue.enqueue(access_self)
         FailedJobRegistry(queue.name, queue.connection).add(job, 2)
-        url = reverse('admin:django_rq_delete_failed_jobs', args=[queue_index])
+        url = reverse('admin:django_rq_delete_failed_jobs', args=[connection_index, 'django_rq_test'])
 
         response = self.client.get(url)
         self.assertEqual(response.context['total_jobs'], 1)
@@ -682,58 +728,58 @@ class ViewTest(DjangoRQTestCase):
     def test_finished_jobs(self):
         """Ensure that finished jobs page works properly."""
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
 
         job = queue.enqueue(access_self)
         registry = FinishedJobRegistry(queue.name, queue.connection)
         registry.add(job, 2)
-        response = self.client.get(reverse('admin:django_rq_finished_jobs', args=[queue_index]))
+        response = self.client.get(reverse('admin:django_rq_finished_jobs', args=[connection_index, 'django_rq_test']))
         self.assertEqual(response.context['jobs'], [job])
 
     def test_failed_jobs(self):
         """Ensure that failed jobs page works properly."""
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
 
         # Test that page doesn't fail when FailedJobRegistry is empty
-        response = self.client.get(reverse('admin:django_rq_failed_jobs', args=[queue_index]))
+        response = self.client.get(reverse('admin:django_rq_failed_jobs', args=[connection_index, 'django_rq_test']))
         self.assertEqual(response.status_code, 200)
 
         job = queue.enqueue(access_self)
         registry = FailedJobRegistry(queue.name, queue.connection)
         registry.add(job, 2)
-        response = self.client.get(reverse('admin:django_rq_failed_jobs', args=[queue_index]))
+        response = self.client.get(reverse('admin:django_rq_failed_jobs', args=[connection_index, 'django_rq_test']))
         self.assertEqual(response.context['jobs'], [job])
 
     def test_scheduled_jobs(self):
         """Ensure that scheduled jobs page works properly."""
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
 
         # Test that page doesn't fail when ScheduledJobRegistry is empty
-        response = self.client.get(reverse('admin:django_rq_scheduled_jobs', args=[queue_index]))
+        response = self.client.get(reverse('admin:django_rq_scheduled_jobs', args=[connection_index, 'django_rq_test']))
         self.assertEqual(response.status_code, 200)
 
         job = queue.enqueue_at(datetime.now(), access_self)
-        response = self.client.get(reverse('admin:django_rq_scheduled_jobs', args=[queue_index]))
+        response = self.client.get(reverse('admin:django_rq_scheduled_jobs', args=[connection_index, 'django_rq_test']))
         self.assertEqual(response.context['jobs'], [job])
 
         # Test that page doesn't crash when job_id contains allowed non-alphanumeric characters.
         queue.enqueue_at(datetime.now(), access_self, job_id="job-with_allowed-chars_123")
-        response = self.client.get(reverse('admin:django_rq_scheduled_jobs', args=[queue_index]))
+        response = self.client.get(reverse('admin:django_rq_scheduled_jobs', args=[connection_index, 'django_rq_test']))
         self.assertEqual(response.status_code, 200)
 
     def test_scheduled_jobs_registry_removal(self):
         """Ensure that non existing job is being deleted from registry by view"""
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
 
         registry = ScheduledJobRegistry(queue.name, queue.connection)
         job = queue.enqueue_at(datetime.now(), access_self)
         self.assertEqual(len(registry), 1)
 
         queue.connection.delete(job.key)
-        response = self.client.get(reverse('admin:django_rq_scheduled_jobs', args=[queue_index]))
+        response = self.client.get(reverse('admin:django_rq_scheduled_jobs', args=[connection_index, 'django_rq_test']))
         self.assertEqual(response.context['jobs'], [])
 
         self.assertEqual(len(registry), 0)
@@ -741,28 +787,28 @@ class ViewTest(DjangoRQTestCase):
     def test_started_jobs(self):
         """Ensure that active jobs page works properly."""
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
         worker = get_worker('django_rq_test')
 
         job = queue.enqueue(access_self)
         worker.prepare_execution(job)
-        response = self.client.get(reverse('admin:django_rq_started_jobs', args=[queue_index]))
+        response = self.client.get(reverse('admin:django_rq_started_jobs', args=[connection_index, 'django_rq_test']))
         self.assertEqual(response.context['jobs'], [job])
 
     def test_deferred_jobs(self):
         """Ensure that active jobs page works properly."""
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
 
         job = queue.enqueue(access_self)
         registry = DeferredJobRegistry(queue.name, queue.connection)
         registry.add(job, 2)
-        response = self.client.get(reverse('admin:django_rq_deferred_jobs', args=[queue_index]))
+        response = self.client.get(reverse('admin:django_rq_deferred_jobs', args=[connection_index, 'django_rq_test']))
         self.assertEqual(response.context['jobs'], [job])
 
     def test_workers(self):
         """Worker index page should show workers for a specific queue"""
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
 
         worker1 = get_worker('django_rq_test', name=uuid.uuid4().hex)
         worker1.register_birth()
@@ -770,17 +816,19 @@ class ViewTest(DjangoRQTestCase):
         worker2 = get_worker('test3')
         worker2.register_birth()
 
-        response = self.client.get(reverse('admin:django_rq_workers', args=[queue_index]))
+        response = self.client.get(reverse('admin:django_rq_workers', args=[connection_index, 'django_rq_test']))
         self.assertEqual(response.context['workers'], [worker1])
 
     def test_worker_details(self):
         """Worker index page should show workers for a specific queue"""
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
 
         worker = get_worker('django_rq_test', name=uuid.uuid4().hex)
         worker.register_birth()
 
-        response = self.client.get(reverse('admin:django_rq_worker_details', args=[queue_index, worker.key]))
+        response = self.client.get(
+            reverse('admin:django_rq_worker_details', args=[connection_index, 'django_rq_test', worker.key])
+        )
         self.assertEqual(response.context['worker'], worker)
 
     @override_settings(
@@ -829,12 +877,13 @@ class ViewTest(DjangoRQTestCase):
     def test_action_stop_jobs(self):
         """Stopping jobs sends RQ's stop-job command for each selected job."""
         queue = get_queue('django_rq_test')
-        queue_index = get_queue_index('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
         job_ids = [queue.enqueue(access_self).id for _ in range(3)]
 
         with mock.patch('django_rq.utils.send_stop_job_command') as send_stop_job_command:
             self.client.post(
-                reverse('admin:django_rq_actions', args=[queue_index]), {'action': 'stop', 'job_ids': job_ids}
+                reverse('admin:django_rq_actions', args=[connection_index, 'django_rq_test']),
+                {'action': 'stop', 'job_ids': job_ids},
             )
         self.assertEqual([call.args[1] for call in send_stop_job_command.call_args_list], job_ids)
 

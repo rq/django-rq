@@ -14,7 +14,7 @@
     <div class="breadcrumbs">
         <a href="{% url 'admin:index' %}">Home</a> &rsaquo;
         <a href="{% rq_url 'home' %}">Django RQ</a> &rsaquo;
-        <a href="{% rq_url 'queue_details' queue_index %}">{{ queue.name }}</a> &rsaquo;
+        <a href="{% rq_url 'queue_details' connection_index queue.name %}">{{ queue.name }}</a> &rsaquo;
         <span>{{ job.id }}</span>
     </div>
 {% endblock %}
@@ -43,7 +43,7 @@
                     <div class="rq-field">
                         <div class="rq-field-label">Queue</div>
                         <div class="rq-field-value">
-                            <a href="{% rq_url 'queue_details' queue_index %}">{{ job.origin }}</a>
+                            <a href="{% rq_url 'queue_details' connection_index queue.name %}">{{ job.origin }}</a>
                         </div>
                     </div>
                     <div class="rq-field">
@@ -161,7 +161,7 @@
                     <tbody>
                         {% for dependency in dependencies %}
                         <tr>
-                            <td><a href="{% rq_url 'job_detail' queue_index dependency.0 %}">{{ dependency.0 }}</a></td>
+                            <td><a href="{% rq_url 'job_detail' connection_index queue.name dependency.0 %}">{{ dependency.0 }}</a></td>
                             <td>{% if dependency.1 %}{{ dependency.1.func_name }}{% else %}Deleted{% endif %}</td>
                         </tr>
                         {% endfor %}
@@ -183,7 +183,7 @@
                     <tbody>
                         {% for dependent in dependents %}
                         <tr>
-                            <td><a href="{% rq_url 'job_detail' queue_index dependent.0 %}">{{ dependent.0 }}</a></td>
+                            <td><a href="{% rq_url 'job_detail' connection_index queue.name dependent.0 %}">{{ dependent.0 }}</a></td>
                             <td>{% if dependent.1 %}{{ dependent.1.func_name }}{% else %}Deleted{% endif %}</td>
                         </tr>
                         {% endfor %}
@@ -240,24 +240,24 @@
 
     <div class="submit-row">
         {% if job.is_started %}
-            <form method="POST" action="{% rq_url 'stop_job' queue_index job.id %}">
+            <form method="POST" action="{% rq_url 'stop_job' connection_index queue.name job.id %}">
                 {% csrf_token %}
                 <input type="submit" value="Stop" class="deletelink" name="stop">
             </form>
         {% endif %}
         {% if job.is_failed %}
-            <form method="POST" action="{% rq_url 'requeue_job' queue_index job.id %}">
+            <form method="POST" action="{% rq_url 'requeue_job' connection_index queue.name job.id %}">
                 {% csrf_token %}
                 <input type="submit" value="Requeue" class="default" name="requeue">
             </form>
         {% endif %}
         {% if can_enqueue %}
-            <form method="POST" action="{% rq_url 'enqueue_job' queue_index job.id %}">
+            <form method="POST" action="{% rq_url 'enqueue_job' connection_index queue.name job.id %}">
                 {% csrf_token %}
                 <input type="submit" value="Enqueue" class="default" name="Enqueue">
             </form>
         {% endif %}
-        <a href="{% rq_url 'delete_job' queue_index job.id %}" class="deletelink">Delete</a>
+        <a href="{% rq_url 'delete_job' connection_index queue.name job.id %}" class="deletelink">Delete</a>
     </div>
 
     {% if job.results %}
@@ -274,7 +274,7 @@
             </thead>
             <tbody>
                 {% for result in job.results %}
-                <tr class="rq-clickable{% if forloop.first %} rq-row-recent{% endif %}" onclick="window.location='{% rq_url 'result_detail' queue_index job.id result.id %}'">
+                <tr class="rq-clickable{% if forloop.first %} rq-row-recent{% endif %}" onclick="window.location='{% rq_url 'result_detail' connection_index queue.name job.id result.id %}'">
                     <td class="rq-nowrap">{{ result.id }}</td>
                     <td>
                         {% with type=result.type.name %}
@@ -288,7 +288,7 @@
                     <td class="rq-nowrap">{{ result.created_at|timestamp_tooltip }}</td>
                     <td class="rq-num">—</td>
                     <td class="rq-cell-action">
-                        <a href="{% rq_url 'result_detail' queue_index job.id result.id %}" onclick="event.stopPropagation();">View &rarr;</a>
+                        <a href="{% rq_url 'result_detail' connection_index queue.name job.id result.id %}" onclick="event.stopPropagation();">View &rarr;</a>
                     </td>
                 </tr>
                 {% endfor %}

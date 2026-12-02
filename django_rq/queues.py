@@ -12,9 +12,8 @@ from rq.queue import Queue
 from rq.utils import import_attribute
 
 from . import thread_queue
-from .connection_utils import get_connection, get_connection_identity
+from .connection_utils import get_connection, get_connection_group, get_connection_identity
 from .jobs import get_job_class
-from .settings import get_queues_list
 
 VALID_COMMIT_MODES = ('auto', 'request_finished', 'on_db_commit')
 
@@ -184,18 +183,20 @@ def get_queue(
     )
 
 
-def get_queue_by_index(index: int) -> Queue:
-    """Return the configured queue at the given index in queue-name order."""
-    name = get_queues_list()[int(index)]['name']
-    return get_queue(name)
+def get_queue_by_connection(connection_index: int, queue_name: str) -> Queue:
+    """Return the queue named `queue_name` on the Redis database at `connection_index`.
 
+    `connection_index` is a position in `get_connection_groups()`. Queue names are only unique
+    within one database, so the name must be configured on that connection.
 
-def get_scheduler_by_index(index: int) -> 'DjangoScheduler':
+    Raises:
+        IndexError: if there is no connection at `connection_index`.
+        KeyError: if no queue named `queue_name` is configured on that connection.
     """
-    Returns an rq-scheduler Scheduler using parameters defined in ``QUEUES_LIST``
-    """
-    config = get_queues_list()[int(index)]
-    return get_scheduler(config['name'])
+    if queue_name not in get_connection_group(connection_index).names:
+        raise KeyError(f'Queue {queue_name!r} is not configured on connection {connection_index}')
+    # Use the queue's own client: queues sharing a database can differ in credentials and client options.
+    return get_queue(queue_name)
 
 
 def get_queues(*queue_names, **kwargs):

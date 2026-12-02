@@ -13,7 +13,7 @@ from django_rq.connection_utils import (
     SentinelAddress,
     TCPAddress,
     get_connection,
-    get_connection_by_index,
+    get_connection_group,
     get_connection_groups,
     get_connection_identity,
     get_redis_connection,
@@ -218,10 +218,10 @@ class ConnectionIdentityTest(SimpleTestCase):
                 (ConnectionIdentity(ConnectionType.TCP, TCPAddress('localhost', 6379), 1), ['z-other-db']),
             ],
         )
-        self.assertEqual(
-            get_connection_identity(get_connection_by_index(1)),
-            ConnectionIdentity(ConnectionType.TCP, TCPAddress('localhost', 6379), 1),
-        )
+        # Out of range and negative indexes both fail, rather than counting from the end.
+        for index in (2, -1):
+            with self.assertRaises(IndexError):
+                get_connection_group(index)
         self.assertEqual([q.name for q in get_queues('a-url', 'b-explicit')], ['a-url', 'b-explicit'])
         with self.assertRaises(ValueError):
             get_queues('a-url', 'z-other-db')
@@ -280,9 +280,9 @@ class ConnectionIdentityTest(SimpleTestCase):
     @override_settings(RQ_QUEUES={'a-invalid': {}, 'b-valid': {'URL': 'redis://localhost'}})
     def test_failed_connections_keep_their_index(self):
         with self.assertRaises(KeyError):
-            get_connection_by_index(0)
+            get_connection_group(0).connection
         self.assertEqual(
-            get_connection_identity(get_connection_by_index(1)),
+            get_connection_identity(get_connection_group(1).connection),
             ConnectionIdentity(ConnectionType.TCP, TCPAddress('localhost', 6379), 0),
         )
 

@@ -20,13 +20,14 @@ from rq.registry import (
     ScheduledJobRegistry,
     StartedJobRegistry,
 )
+from rq.serializers import resolve_serializer
 from rq.utils import as_text, utcparse
 from rq.worker import Worker
 from rq.worker_registration import clean_worker_registry
 
-from .connection_utils import get_connection_identity
-from .queues import get_queue_by_index, get_scheduler_by_index
-from .settings import get_queues_list, get_queues_map
+from . import settings as django_rq_settings
+from .connection_utils import ConnectionGroup, get_connection_group
+from .queues import get_queue, get_queue_by_connection, get_scheduler
 from .utils import (
     DEFAULT_ITEMS_PER_PAGE,
     REQUEUEABLE_STATUSES,
@@ -59,10 +60,24 @@ def each_context(request: HttpRequest) -> dict[str, Any]:
     }
 
 
+def _get_connection_group(connection_index: int) -> ConnectionGroup:
+    try:
+        return get_connection_group(connection_index)
+    except IndexError:
+        raise Http404(f"Couldn't find connection with this index: {connection_index}")
+
+
+def _get_queue(connection_index: int, queue_name: str) -> Queue:
+    try:
+        return get_queue_by_connection(connection_index, queue_name)
+    except (IndexError, KeyError):
+        raise Http404(f"Couldn't find queue {queue_name!r} on connection {connection_index}")
+
+
 @never_cache
 @staff_member_required
-def jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
-    queue = get_queue_by_index(queue_index)
+def jobs(request: HttpRequest, connection_index: int, queue_name: str) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
 
     num_jobs = queue.count
     page, page_range, offset = paginate(request, num_jobs)
@@ -75,7 +90,7 @@ def jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
     context_data = {
         **each_context(request),
         'queue': queue,
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'jobs': jobs,
         'num_jobs': num_jobs,
         'page': page,
@@ -87,14 +102,10 @@ def jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
 
 @never_cache
 @staff_member_required
-def queue_details(request: HttpRequest, queue_index: int) -> HttpResponse:
-    try:
-        queue = get_queue_by_index(queue_index)
-    except IndexError:
-        raise Http404(f"Couldn't find queue with this ID: {queue_index}")
-
+def queue_details(request: HttpRequest, connection_index: int, queue_name: str) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
     connection = queue.connection
-    queue_config = get_queues_list()[queue_index]['connection_config']
+    queue_config = django_rq_settings.QUEUES[queue.name]
 
     oldest_job_id = connection.lindex(queue.key, 0)
     newest_job_id = connection.lindex(queue.key, -1)
@@ -104,7 +115,7 @@ def queue_details(request: HttpRequest, queue_index: int) -> HttpResponse:
     context_data = {
         **each_context(request),
         'queue': queue,
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'connection_kwargs': get_displayable_connection_kwargs(queue),
         'queue_config': queue_config,
         'num_jobs': queue.count,
@@ -123,8 +134,8 @@ def queue_details(request: HttpRequest, queue_index: int) -> HttpResponse:
 
 @never_cache
 @staff_member_required
-def finished_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
-    queue = get_queue_by_index(queue_index)
+def finished_jobs(request: HttpRequest, connection_index: int, queue_name: str) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
 
     registry = FinishedJobRegistry(queue.name, queue.connection)
 
@@ -145,7 +156,7 @@ def finished_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
     context_data = {
         **each_context(request),
         'queue': queue,
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'jobs': jobs,
         'num_jobs': num_jobs,
         'page': page,
@@ -158,8 +169,8 @@ def finished_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
 
 @never_cache
 @staff_member_required
-def failed_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
-    queue = get_queue_by_index(queue_index)
+def failed_jobs(request: HttpRequest, connection_index: int, queue_name: str) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
 
     registry = FailedJobRegistry(queue.name, queue.connection)
 
@@ -180,7 +191,7 @@ def failed_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
     context_data = {
         **each_context(request),
         'queue': queue,
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'jobs': jobs,
         'num_jobs': num_jobs,
         'page': page,
@@ -193,8 +204,8 @@ def failed_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
 
 @never_cache
 @staff_member_required
-def scheduled_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
-    queue = get_queue_by_index(queue_index)
+def scheduled_jobs(request: HttpRequest, connection_index: int, queue_name: str) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
 
     registry = ScheduledJobRegistry(queue.name, queue.connection)
 
@@ -216,7 +227,7 @@ def scheduled_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
     context_data = {
         **each_context(request),
         'queue': queue,
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'jobs': jobs,
         'num_jobs': num_jobs,
         'page': page,
@@ -229,8 +240,8 @@ def scheduled_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
 
 @never_cache
 @staff_member_required
-def started_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
-    queue = get_queue_by_index(queue_index)
+def started_jobs(request: HttpRequest, connection_index: int, queue_name: str) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
 
     registry = StartedJobRegistry(queue.name, queue.connection)
 
@@ -254,7 +265,7 @@ def started_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
     context_data = {
         **each_context(request),
         'queue': queue,
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'jobs': jobs,
         'num_jobs': num_jobs,
         'page': page,
@@ -267,8 +278,8 @@ def started_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
 
 @never_cache
 @staff_member_required
-def workers(request: HttpRequest, queue_index: int) -> HttpResponse:
-    queue = get_queue_by_index(queue_index)
+def workers(request: HttpRequest, connection_index: int, queue_name: str) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
     clean_worker_registry(queue)
     all_workers = Worker.all(queue.connection)
     workers = [worker for worker in all_workers if queue.name in worker.queue_names()]
@@ -276,7 +287,7 @@ def workers(request: HttpRequest, queue_index: int) -> HttpResponse:
     context_data = {
         **each_context(request),
         'queue': queue,
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'workers': workers,
     }
     return render(request, 'django_rq/workers.html', context_data)
@@ -310,19 +321,19 @@ def _parse_timestamp(value: str | None) -> datetime | None:
         return None
 
 
-def _get_job_summaries(queue: Queue, job_ids: list[str]) -> list[dict[str, Any]]:
+def _get_job_summaries(group: ConnectionGroup, job_ids: list[str]) -> list[dict[str, Any]]:
     """Read a few fields per job straight from Redis, skipping jobs that no longer exist.
 
     Not `Job.fetch_many()`, because `Job.restore()` raises on any hash it cannot parse and a rate
-    limit registry collects stale entries. Payloads decode with their origin queue's serializer.
+    limit registry collects stale entries. Payloads decode with their origin queue's serializer
+    when that queue is configured on this connection, and with RQ's default otherwise.
     """
     # No MULTI: a read-only batch only needs the saved round trips.
-    with queue.connection.pipeline(transaction=False) as pipeline:
+    with group.connection.pipeline(transaction=False) as pipeline:
         for job_id in job_ids:
             pipeline.hmget(Job.key_for(job_id), ('origin', 'status', 'created_at', 'enqueued_at', 'data'))
         rows = pipeline.execute()
 
-    queues_map = get_queues_map()
     serializer_by_origin: dict[str, Any] = {}
     summaries = []
     for job_id, row in zip(job_ids, rows):
@@ -330,15 +341,18 @@ def _get_job_summaries(queue: Queue, job_ids: list[str]) -> list[dict[str, Any]]
         if origin is None:
             # Expired or deleted. Releasing the slot it may still hold is the worker's job.
             continue
+        # Only queues configured on this connection have dashboard pages to link to.
+        origin_configured = origin in group.names
         if origin not in serializer_by_origin:
-            index = queues_map.get(origin)
             serializer_by_origin[origin] = (
-                get_queue_by_index(index).serializer if index is not None else queue.serializer
+                # origin is in group.names, so plain get_queue() returns the right queue.
+                get_queue(origin).serializer if origin_configured else resolve_serializer(None)
             )
         summaries.append(
             {
                 'id': job_id,
                 'origin': origin,
+                'origin_configured': origin_configured,
                 'callable': _callable_name(row[4], serializer_by_origin[origin]),
                 'status': status,
                 'created_at': _parse_timestamp(created_at),
@@ -350,19 +364,14 @@ def _get_job_summaries(queue: Queue, job_ids: list[str]) -> list[dict[str, Any]]
 
 @never_cache
 @staff_member_required
-def rate_limit_detail(request: HttpRequest, queue_index: int, rate_limit_key: str) -> HttpResponse:
+def rate_limit_detail(request: HttpRequest, connection_index: int, rate_limit_key: str) -> HttpResponse:
     """Show a rate limit key: its concurrency, the jobs holding a slot and those waiting.
 
-    The queue index only supplies the Redis connection and a fallback serializer. A rate limit
-    key is scoped to a connection rather than to a queue, so the jobs listed here may come from
-    several queues and each row links through its own `origin`.
+    A rate limit key is scoped to a connection rather than to a queue, so the jobs listed here
+    may come from several queues and each row links through its own `origin`.
     """
-    try:
-        queue = get_queue_by_index(queue_index)
-    except IndexError:
-        raise Http404(f"Couldn't find queue with this index: {queue_index}")
-
-    connection = queue.connection
+    group = _get_connection_group(connection_index)
+    connection = group.connection
     # Check membership first: a key like "reports:allowed" would otherwise read another key's
     # sorted set as its config hash and raise WRONGTYPE.
     if not connection.sismember(RateLimitRegistry.rl_keys_key, rate_limit_key):
@@ -391,23 +400,11 @@ def rate_limit_detail(request: HttpRequest, queue_index: int, rate_limit_key: st
         # Only the current page is read, and a raw ZRANGE returns bytes, which `Job.key_for`
         # cannot concatenate.
         raw_ids = connection.zrange(entries_key, offset, offset + DEFAULT_ITEMS_PER_PAGE - 1)
-        jobs = _get_job_summaries(queue, [as_text(job_id) for job_id in raw_ids])
-
-    # Link only through a queue on this Redis database, or job detail would open the wrong connection.
-    identity = get_connection_identity(queue.connection)
-    queues_map = get_queues_map()
-    index_by_origin: dict[str, int] = {}
-    for origin in {summary['origin'] for summary in jobs}:
-        index = queues_map.get(origin)
-        if index is not None and get_connection_identity(get_queue_by_index(index).connection) == identity:
-            index_by_origin[origin] = index
-    for summary in jobs:
-        summary['queue_index'] = index_by_origin.get(summary['origin'])
+        jobs = _get_job_summaries(group, [as_text(job_id) for job_id in raw_ids])
 
     context_data = {
         **each_context(request),
-        'queue': queue,
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'rate_limit_key': rate_limit_key,
         # Live, so it can differ from a job's saved `rate_limit_concurrency`.
         'concurrency_limit': registry.concurrency,
@@ -424,8 +421,8 @@ def rate_limit_detail(request: HttpRequest, queue_index: int, rate_limit_key: st
 
 @never_cache
 @staff_member_required
-def worker_details(request: HttpRequest, queue_index: int, key: str) -> HttpResponse:
-    queue = get_queue_by_index(queue_index)
+def worker_details(request: HttpRequest, connection_index: int, queue_name: str, key: str) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
     worker = Worker.find_by_key(key, connection=queue.connection)
     assert worker
     # Convert microseconds to milliseconds
@@ -436,7 +433,7 @@ def worker_details(request: HttpRequest, queue_index: int, key: str) -> HttpResp
     context_data = {
         **each_context(request),
         'queue': queue,
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'worker': worker,
         'queue_names': queue_names,
         'job': worker.get_current_job(),
@@ -447,8 +444,8 @@ def worker_details(request: HttpRequest, queue_index: int, key: str) -> HttpResp
 
 @never_cache
 @staff_member_required
-def deferred_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
-    queue = get_queue_by_index(queue_index)
+def deferred_jobs(request: HttpRequest, connection_index: int, queue_name: str) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
 
     registry = DeferredJobRegistry(queue.name, queue.connection)
 
@@ -472,7 +469,7 @@ def deferred_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
     context_data = {
         **each_context(request),
         'queue': queue,
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'jobs': jobs,
         'num_jobs': num_jobs,
         'page': page,
@@ -483,7 +480,7 @@ def deferred_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
     return render(request, 'django_rq/deferred_jobs.html', context_data)
 
 
-def rate_limit_url(request: HttpRequest, queue_index: int, rate_limit_key: str) -> str | None:
+def rate_limit_url(request: HttpRequest, connection_index: int, rate_limit_key: str) -> str | None:
     """URL of a rate limit's detail page, or None for a key `reverse()` refuses.
 
     Only a key containing a newline: it is matched raw against the `path` converter's `.+`
@@ -492,12 +489,12 @@ def rate_limit_url(request: HttpRequest, queue_index: int, rate_limit_key: str) 
     over a cosmetic link.
     """
     try:
-        return reverse(rq_viewname(request, 'rate_limit_detail'), args=[queue_index, rate_limit_key])
+        return reverse(rq_viewname(request, 'rate_limit_detail'), args=[connection_index, rate_limit_key])
     except NoReverseMatch:
         return None
 
 
-def _job_rate_limit_url(request: HttpRequest, queue: Queue, queue_index: int, job: Job) -> str | None:
+def _job_rate_limit_url(request: HttpRequest, queue: Queue, connection_index: int, job: Job) -> str | None:
     """URL of the job's rate limit page, or None when there is nothing to link to.
 
     None covers a job with no rate limit, and one whose registry has drained or does not exist
@@ -507,13 +504,13 @@ def _job_rate_limit_url(request: HttpRequest, queue: Queue, queue_index: int, jo
         return None
     if not queue.connection.sismember(RateLimitRegistry.rl_keys_key, job.rate_limit_key):
         return None
-    return rate_limit_url(request, queue_index, job.rate_limit_key)
+    return rate_limit_url(request, connection_index, job.rate_limit_key)
 
 
 @never_cache
 @staff_member_required
-def job_detail(request: HttpRequest, queue_index: int, job_id: str) -> HttpResponse:
-    queue = get_queue_by_index(queue_index)
+def job_detail(request: HttpRequest, connection_index: int, queue_name: str, job_id: str) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
 
     try:
         job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
@@ -559,7 +556,7 @@ def job_detail(request: HttpRequest, queue_index: int, job_id: str) -> HttpRespo
 
     context_data = {
         **each_context(request),
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'job': job,
         'queue': queue,
         'data_is_valid': data_is_valid,
@@ -567,15 +564,17 @@ def job_detail(request: HttpRequest, queue_index: int, job_id: str) -> HttpRespo
         'dependencies': dependencies,
         'dependents': dependents,
         'can_enqueue': job.get_status() in _ENQUEUEABLE_STATUSES,
-        'rate_limit_url': _job_rate_limit_url(request, queue, queue_index, job),
+        'rate_limit_url': _job_rate_limit_url(request, queue, connection_index, job),
     }
     return render(request, 'django_rq/job_detail.html', context_data)
 
 
 @never_cache
 @staff_member_required
-def result_detail(request: HttpRequest, queue_index: int, job_id: str, result_id: str) -> HttpResponse:
-    queue = get_queue_by_index(queue_index)
+def result_detail(
+    request: HttpRequest, connection_index: int, queue_name: str, job_id: str, result_id: str
+) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
 
     try:
         job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
@@ -588,7 +587,7 @@ def result_detail(request: HttpRequest, queue_index: int, job_id: str, result_id
 
     context_data = {
         **each_context(request),
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'job': job,
         'queue': queue,
         'result': result,
@@ -598,8 +597,8 @@ def result_detail(request: HttpRequest, queue_index: int, job_id: str, result_id
 
 @never_cache
 @staff_member_required
-def delete_job(request: HttpRequest, queue_index: int, job_id: str) -> HttpResponse:
-    queue = get_queue_by_index(queue_index)
+def delete_job(request: HttpRequest, connection_index: int, queue_name: str, job_id: str) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
     job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
 
     if request.method == 'POST':
@@ -607,11 +606,11 @@ def delete_job(request: HttpRequest, queue_index: int, job_id: str) -> HttpRespo
         queue.connection.lrem(queue.key, 0, job.id)
         job.delete()
         messages.info(request, f'You have successfully deleted {job.id}')
-        return redirect(rq_viewname(request, "jobs"), queue_index)
+        return redirect(rq_viewname(request, "jobs"), connection_index, queue_name)
 
     context_data = {
         **each_context(request),
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'job': job,
         'queue': queue,
     }
@@ -620,18 +619,18 @@ def delete_job(request: HttpRequest, queue_index: int, job_id: str) -> HttpRespo
 
 @never_cache
 @staff_member_required
-def requeue_job_view(request: HttpRequest, queue_index: int, job_id: str) -> HttpResponse:
-    queue = get_queue_by_index(queue_index)
+def requeue_job_view(request: HttpRequest, connection_index: int, queue_name: str, job_id: str) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
     job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
 
     if request.method == 'POST':
         requeue_job(job_id, connection=queue.connection, serializer=queue.serializer)
         messages.info(request, f'You have successfully requeued {job.id}')
-        return redirect(rq_viewname(request, "job_detail"), queue_index, job_id)
+        return redirect(rq_viewname(request, "job_detail"), connection_index, queue_name, job_id)
 
     context_data = {
         **each_context(request),
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'job': job,
         'queue': queue,
     }
@@ -640,8 +639,8 @@ def requeue_job_view(request: HttpRequest, queue_index: int, job_id: str) -> Htt
 
 @never_cache
 @staff_member_required
-def clear_queue(request: HttpRequest, queue_index: int) -> HttpResponse:
-    queue = get_queue_by_index(queue_index)
+def clear_queue(request: HttpRequest, connection_index: int, queue_name: str) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
     confirm_error = None
 
     if request.method == 'POST':
@@ -650,12 +649,12 @@ def clear_queue(request: HttpRequest, queue_index: int) -> HttpResponse:
         if request.POST.get('queue_name', '').strip() == queue.name:
             queue.empty()
             messages.info(request, f'You have successfully cleared the queue {queue.name}')
-            return redirect(rq_viewname(request, "jobs"), queue_index)
+            return redirect(rq_viewname(request, "jobs"), connection_index, queue_name)
         confirm_error = f'Type "{queue.name}" to confirm.'
 
     context_data = {
         **each_context(request),
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'queue': queue,
         'num_jobs': queue.count,
         'connection_kwargs': get_displayable_connection_kwargs(queue),
@@ -666,8 +665,8 @@ def clear_queue(request: HttpRequest, queue_index: int) -> HttpResponse:
 
 @never_cache
 @staff_member_required
-def requeue_all(request: HttpRequest, queue_index: int) -> HttpResponse:
-    queue = get_queue_by_index(queue_index)
+def requeue_all(request: HttpRequest, connection_index: int, queue_name: str) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
     registry = FailedJobRegistry(queue=queue)
 
     if request.method == 'POST':
@@ -682,11 +681,11 @@ def requeue_all(request: HttpRequest, queue_index: int) -> HttpResponse:
                 pass
 
         messages.info(request, 'You have successfully requeued %d jobs!' % count)
-        return redirect(rq_viewname(request, "jobs"), queue_index)
+        return redirect(rq_viewname(request, "jobs"), connection_index, queue_name)
 
     context_data = {
         **each_context(request),
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'queue': queue,
         'total_jobs': len(registry),
     }
@@ -696,8 +695,8 @@ def requeue_all(request: HttpRequest, queue_index: int) -> HttpResponse:
 
 @never_cache
 @staff_member_required
-def delete_failed_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
-    queue = get_queue_by_index(queue_index)
+def delete_failed_jobs(request: HttpRequest, connection_index: int, queue_name: str) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
     registry = FailedJobRegistry(queue=queue)
     confirm_error = None
 
@@ -718,7 +717,7 @@ def delete_failed_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
 
     context_data = {
         **each_context(request),
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'queue': queue,
         'total_jobs': len(registry),
         'connection_kwargs': get_displayable_connection_kwargs(queue),
@@ -730,9 +729,11 @@ def delete_failed_jobs(request: HttpRequest, queue_index: int) -> HttpResponse:
 
 @never_cache
 @staff_member_required
-def confirm_action(request: HttpRequest, queue_index: int) -> HttpResponse:
-    queue = get_queue_by_index(queue_index)
-    next_url = request.META.get('HTTP_REFERER') or reverse(rq_viewname(request, "jobs"), args=[queue_index])
+def confirm_action(request: HttpRequest, connection_index: int, queue_name: str) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
+    next_url = request.META.get('HTTP_REFERER') or reverse(
+        rq_viewname(request, "jobs"), args=[connection_index, queue_name]
+    )
 
     if request.method == 'POST' and request.POST.get('action', False):
         # confirm action
@@ -748,7 +749,7 @@ def confirm_action(request: HttpRequest, queue_index: int) -> HttpResponse:
                     jobs.append({'id': job_id, 'missing': True})
             context_data = {
                 **each_context(request),
-                'queue_index': queue_index,
+                'connection_index': connection_index,
                 'action': request.POST['action'],
                 'job_ids': actionable_job_ids,
                 'jobs': jobs,
@@ -762,9 +763,11 @@ def confirm_action(request: HttpRequest, queue_index: int) -> HttpResponse:
 
 @never_cache
 @staff_member_required
-def actions(request: HttpRequest, queue_index: int) -> HttpResponse:
-    queue = get_queue_by_index(queue_index)
-    next_url = request.POST.get('next_url') or reverse(rq_viewname(request, "jobs"), args=[queue_index])
+def actions(request: HttpRequest, connection_index: int, queue_name: str) -> HttpResponse:
+    queue = _get_queue(connection_index, queue_name)
+    next_url = request.POST.get('next_url') or reverse(
+        rq_viewname(request, "jobs"), args=[connection_index, queue_name]
+    )
 
     if request.method == 'POST' and request.POST.get('action', False):
         # do confirmed action
@@ -813,9 +816,9 @@ def actions(request: HttpRequest, queue_index: int) -> HttpResponse:
 
 @never_cache
 @staff_member_required
-def enqueue_job(request: HttpRequest, queue_index: int, job_id: str) -> HttpResponse:
+def enqueue_job(request: HttpRequest, connection_index: int, queue_name: str, job_id: str) -> HttpResponse:
     """Enqueue deferred jobs"""
-    queue = get_queue_by_index(queue_index)
+    queue = _get_queue(connection_index, queue_name)
     job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
 
     if request.method == 'POST':
@@ -825,11 +828,11 @@ def enqueue_job(request: HttpRequest, queue_index: int, job_id: str) -> HttpResp
             messages.error(request, str(exc))
         else:
             messages.info(request, f'You have successfully enqueued {job.id}')
-        return redirect(rq_viewname(request, "job_detail"), queue_index, job_id)
+        return redirect(rq_viewname(request, "job_detail"), connection_index, queue_name, job_id)
 
     context_data = {
         **each_context(request),
-        'queue_index': queue_index,
+        'connection_index': connection_index,
         'job': job,
         'queue': queue,
     }
@@ -839,22 +842,24 @@ def enqueue_job(request: HttpRequest, queue_index: int, job_id: str) -> HttpResp
 @never_cache
 @staff_member_required
 @require_POST
-def stop_job(request: HttpRequest, queue_index: int, job_id: str) -> HttpResponse:
+def stop_job(request: HttpRequest, connection_index: int, queue_name: str, job_id: str) -> HttpResponse:
     """Stop started job"""
-    queue = get_queue_by_index(queue_index)
+    queue = _get_queue(connection_index, queue_name)
     stopped, _ = stop_jobs(queue, job_id)
     if len(stopped) == 1:
         messages.info(request, f'You have successfully stopped {job_id}')
-        return redirect(rq_viewname(request, "job_detail"), queue_index, job_id)
+        return redirect(rq_viewname(request, "job_detail"), connection_index, queue_name, job_id)
     else:
         messages.error(request, f'Failed to stop {job_id}')
-        return redirect(rq_viewname(request, "job_detail"), queue_index, job_id)
+        return redirect(rq_viewname(request, "job_detail"), connection_index, queue_name, job_id)
 
 
 @never_cache
 @staff_member_required
-def scheduler_jobs(request: HttpRequest, scheduler_index: int) -> HttpResponse:
-    scheduler = get_scheduler_by_index(scheduler_index)
+def scheduler_jobs(request: HttpRequest, connection_index: int) -> HttpResponse:
+    group = _get_connection_group(connection_index)
+    # rq-scheduler keeps one schedule per database, so any of its queues will do.
+    scheduler = get_scheduler(group.names[0], connection=group.connection)
 
     num_jobs = scheduler.count()
     page, page_range, offset = paginate(request, num_jobs)
@@ -864,7 +869,8 @@ def scheduler_jobs(request: HttpRequest, scheduler_index: int) -> HttpResponse:
         jobs_times = scheduler.get_jobs(with_times=True, offset=offset, length=DEFAULT_ITEMS_PER_PAGE)
         for job, time in jobs_times:
             job.next_run = time
-            job.queue_index = get_queues_map().get(job.origin, 0)
+            # Only queues configured on this connection have dashboard pages to link to.
+            job.origin_configured = job.origin in group.names
             if 'cron_string' in job.meta:
                 job.schedule = f"cron: '{job.meta['cron_string']}'"
             elif 'interval' in job.meta:
@@ -878,6 +884,7 @@ def scheduler_jobs(request: HttpRequest, scheduler_index: int) -> HttpResponse:
     context_data = {
         **each_context(request),
         'scheduler': scheduler,
+        'connection_index': connection_index,
         'jobs': jobs,
         'num_jobs': num_jobs,
         'page': page,

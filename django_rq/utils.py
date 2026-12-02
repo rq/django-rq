@@ -30,14 +30,13 @@ from .connection_utils import (
     ConnectionType,
     SentinelAddress,
     TCPAddress,
-    get_connection,
     get_connection_groups,
     get_connection_identity,
     get_connection_label,
 )
 from .cron import DjangoCronScheduler
-from .queues import RQ_SCHEDULER_INSTALLED, get_queue_by_index, get_scheduler
-from .settings import get_queues_list, get_queues_map
+from .queues import RQ_SCHEDULER_INSTALLED, get_queue, get_scheduler
+from .settings import get_queues_list
 from .templatetags.django_rq import to_localtime
 
 DEFAULT_ITEMS_PER_PAGE = 100
@@ -123,9 +122,12 @@ def get_displayable_connection_kwargs(obj: Queue | CronScheduler) -> dict[str, A
 
 
 def get_statistics(run_maintenance_tasks: bool = False) -> dict[str, list[dict[str, Any]]]:
+    connection_index_by_name = {
+        name: connection_index for connection_index, group in enumerate(get_connection_groups()) for name in group.names
+    }
     queues = []
     for index, config in enumerate(get_queues_list()):
-        queue = get_queue_by_index(index)
+        queue = get_queue(config['name'])
         connection = queue.connection
 
         if run_maintenance_tasks:
@@ -149,12 +151,14 @@ def get_statistics(run_maintenance_tasks: bool = False) -> dict[str, list[dict[s
             'name': queue.name,
             'jobs': queue.count,
             'oldest_job_timestamp': oldest_job_timestamp,
+            # `index` (position in get_queues_list()) is kept for existing stats.json clients; the
+            # dashboard uses `connection_index`.
             'index': index,
+            'connection_index': connection_index_by_name[queue.name],
             'connection_kwargs': connection_kwargs,
             'scheduler_pid': get_scheduler_pid(queue),
         }
 
-        connection = get_connection(queue.name)
         queue_data['workers'] = Worker.count(queue=queue)
 
         finished_job_registry = FinishedJobRegistry(queue.name, connection)
@@ -178,17 +182,15 @@ def get_scheduler_statistics() -> dict[str, list[dict[str, Any]]]:
         return {'schedulers': []}
 
     schedulers = []
-    queue_index_by_name = get_queues_map()
-    for group in get_connection_groups():
-        connection = group.connection
-        name = group.names[0]
+    for connection_index, group in enumerate(get_connection_groups()):
         try:
-            scheduler = get_scheduler(name, connection=connection)
+            # rq-scheduler keeps one schedule per database, so any of its queues will do.
+            scheduler = get_scheduler(group.names[0], connection=group.connection)
             schedulers.append(
                 {
                     'label': get_connection_label(group.identity),
                     'count': scheduler.count(),
-                    'index': queue_index_by_name[name],
+                    'connection_index': connection_index,
                 }
             )
         except ImproperlyConfigured:
@@ -236,17 +238,13 @@ def get_rate_limits(limit: int = 20) -> tuple[list[dict[str, Any]], int]:
     discovery costs one SMEMBERS per database however small the preview is; only the keys
     that survive the cap cost a round trip for their counts.
 
-    A rate limit key belongs to a database rather than a queue, but the detail view is
-    addressed by queue index, so each row carries the index of a queue on its database.
+    A rate limit key belongs to a database rather than a queue, so each row carries the
+    database's `connection_index`, which addresses the detail view.
     """
-    queues_map = get_queues_map()
     connection_by_index: dict[int, Redis] = {}
     label_by_index: dict[int, str] = {}
     entries: list[tuple[str, int]] = []
-    for group in get_connection_groups():
-        # Any queue on the database will do: the group shares one connection, and the
-        # queue's index is what addresses the detail view.
-        index = queues_map[group.names[0]]
+    for index, group in enumerate(get_connection_groups()):
         try:
             connection = group.connection
             keys = connection.smembers(RateLimitRegistry.rl_keys_key)
@@ -269,7 +267,7 @@ def get_rate_limits(limit: int = 20) -> tuple[list[dict[str, Any]], int]:
     for key, index in entries[:limit]:
         row: dict[str, Any] = {
             'key': key,
-            'queue_index': index,
+            'connection_index': index,
             'slot_holder_count': None,
             'waiting_count': None,
             'concurrency': None,

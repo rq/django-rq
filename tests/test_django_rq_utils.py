@@ -275,8 +275,8 @@ class UtilsTest(DjangoRQTestCase):
             by_key['alpha']['connection_label'],
             f'{REDIS_CONFIG_1.host}:{REDIS_CONFIG_1.port}/{REDIS_CONFIG_1.db}',
         )
-        # Any of the three queues will do; it only supplies the connection.
-        self.assertIn(by_key['alpha']['queue_index'], (0, 1, 2))
+        # The three queues share one database, the only connection.
+        self.assertEqual(by_key['alpha']['connection_index'], 0)
 
         # The cap trims rows but not the total, so the dashboard can say how many were hidden.
         rate_limits, total = get_rate_limits(limit=2)

@@ -6,7 +6,7 @@ from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from rq.job import Job
 
-from .connection_utils import get_connection_by_index
+from .connection_utils import get_connection_group
 from .cron import (
     CRON_JOB_HISTORY_SUPPORTED,
     DjangoCronScheduler,
@@ -14,7 +14,7 @@ from .cron import (
     get_cron_job_history,
     get_cron_job_history_count,
 )
-from .queues import get_queue_by_index
+from .queues import get_queue
 from .utils import get_displayable_connection_kwargs, paginate
 from .views import each_context
 
@@ -29,12 +29,14 @@ def get_scheduler(connection_index: int, scheduler_name: str) -> DjangoCronSched
         Http404: If the connection index is invalid or the scheduler is not found
     """
     try:
-        connection = get_connection_by_index(connection_index)
-    except (IndexError, ValueError):
+        group = get_connection_group(connection_index)
+    except IndexError:
         raise Http404("Invalid connection index")
 
-    for scheduler in DjangoCronScheduler.all(connection, cleanup=True):
+    for scheduler in DjangoCronScheduler.all(group.connection, cleanup=True):
         if scheduler.name == scheduler_name:
+            # Already known; skips the identity lookup in the cached property.
+            scheduler.connection_index = connection_index
             return scheduler
 
     raise Http404(f"Scheduler '{scheduler_name}' not found")
@@ -96,13 +98,13 @@ def cron_job_detail(
     if cron_job is None:
         raise Http404(f"Cron job '{cron_job_name}' not found in scheduler '{scheduler_name}'")
 
-    cron_job_data = get_cron_job_data(cron_job)
-    queue_index = cron_job_data['queue_index']
+    cron_job_data = get_cron_job_data(cron_job, scheduler.queue_names)
 
-    # Jobs are fetched with their queue's serializer. When the queue is no longer in RQ_QUEUES
-    # we can still list the history, using the scheduler's connection and the default serializer.
-    if queue_index is not None:
-        queue = get_queue_by_index(queue_index)
+    # Jobs are fetched with their queue's serializer. When the queue is not configured on this
+    # connection we can still list the history, using the scheduler's connection and the default
+    # serializer.
+    if cron_job_data['queue_configured']:
+        queue = get_queue(cron_job.queue_name)
         connection, serializer = queue.connection, queue.serializer
     else:
         connection, serializer = scheduler.connection, None
@@ -129,7 +131,6 @@ def cron_job_detail(
         'scheduler': scheduler,
         'connection_index': connection_index,
         'cron_job': cron_job_data,
-        'queue_index': queue_index,
         'history': history,
         'num_jobs': num_jobs,
         'page': page,

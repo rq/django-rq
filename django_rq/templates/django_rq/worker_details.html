@@ -20,8 +20,8 @@
     <div class="breadcrumbs">
         <a href="{% url 'admin:index' %}">Home</a> &rsaquo;
         <a href="{% rq_url 'home' %}">Django RQ</a> &rsaquo;
-        <a href = "{% rq_url 'workers' queue_index %}">{{ queue.name }} Workers</a> &rsaquo;
-        <a href = "{% rq_url 'worker_details' queue_index worker.name %}">{{ worker.name }}</a>
+        <a href = "{% rq_url 'workers' connection_index queue.name %}">{{ queue.name }} Workers</a> &rsaquo;
+        <a href = "{% rq_url 'worker_details' connection_index queue.name worker.name %}">{{ worker.name }}</a>
     </div>
 {% endblock %}
 
@@ -74,7 +74,7 @@
                 <label class="required">Current Job:</label>
                 <div class="data">
                     {{ job.func_name }}
-                    (<a href = "{% rq_url 'job_detail' queue_index job.id %}">{{ job.id }}</a>)
+                    (<a href = "{% rq_url 'job_detail' connection_index queue.name job.id %}">{{ job.id }}</a>)
                 </div>
             </div>
         </div>
