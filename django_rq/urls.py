@@ -1,9 +1,30 @@
 from collections.abc import Callable
+from urllib.parse import quote, unquote
 
-from django.urls import URLPattern, path, re_path
+from django.urls import URLPattern, path, re_path, register_converter
 
 from . import cron_views, stats_views, views
 from .contrib.prometheus import RQCollector
+
+
+class QueueNameConverter:
+    """Matches a queue name in one path segment, even when the name contains `/`.
+
+    `to_url` encodes `/` as `%2F`, and `reverse()` then escapes the `%`, giving `%252F`. The
+    double encoding matters: WSGI servers decode a URL once before routing, so a single `%2F`
+    would arrive as `/` and not match.
+    """
+
+    regex = '[^/]+'
+
+    def to_python(self, value: str) -> str:
+        return unquote(value)
+
+    def to_url(self, value: str) -> str:
+        return quote(value, safe='')
+
+
+register_converter(QueueNameConverter, 'rq_queue')
 
 
 def get_api_urlpatterns(name_prefix: str = '') -> list[URLPattern]:
@@ -55,95 +76,95 @@ def get_admin_urlpatterns(name_prefix: str = '', view_wrapper: Callable | None =
         # Queue views. A queue name is only unique within one Redis database, so queues are
         # addressed by the database's index in get_connection_groups() plus the name.
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/',
             maybe_wrap(views.jobs),
             name=f'{name_prefix}jobs',
         ),
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/details/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/details/',
             maybe_wrap(views.queue_details),
             name=f'{name_prefix}queue_details',
         ),
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/finished/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/finished/',
             maybe_wrap(views.finished_jobs),
             name=f'{name_prefix}finished_jobs',
         ),
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/failed/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/failed/',
             maybe_wrap(views.failed_jobs),
             name=f'{name_prefix}failed_jobs',
         ),
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/failed/clear/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/failed/clear/',
             maybe_wrap(views.delete_failed_jobs),
             name=f'{name_prefix}delete_failed_jobs',
         ),
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/scheduled/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/scheduled/',
             maybe_wrap(views.scheduled_jobs),
             name=f'{name_prefix}scheduled_jobs',
         ),
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/started/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/started/',
             maybe_wrap(views.started_jobs),
             name=f'{name_prefix}started_jobs',
         ),
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/deferred/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/deferred/',
             maybe_wrap(views.deferred_jobs),
             name=f'{name_prefix}deferred_jobs',
         ),
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/empty/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/empty/',
             maybe_wrap(views.clear_queue),
             name=f'{name_prefix}clear',
         ),
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/requeue-all/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/requeue-all/',
             maybe_wrap(views.requeue_all),
             name=f'{name_prefix}requeue_all',
         ),
         # Bulk actions
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/confirm-action/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/confirm-action/',
             maybe_wrap(views.confirm_action),
             name=f'{name_prefix}confirm_action',
         ),
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/actions/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/actions/',
             maybe_wrap(views.actions),
             name=f'{name_prefix}actions',
         ),
         # Job detail and actions. Listed after the queue routes above, which win for a job whose
         # id equals one of their suffixes, e.g. `details`.
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/<str:job_id>/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/<str:job_id>/',
             maybe_wrap(views.job_detail),
             name=f'{name_prefix}job_detail',
         ),
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/<str:job_id>/results/<str:result_id>/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/<str:job_id>/results/<str:result_id>/',
             maybe_wrap(views.result_detail),
             name=f'{name_prefix}result_detail',
         ),
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/<str:job_id>/delete/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/<str:job_id>/delete/',
             maybe_wrap(views.delete_job),
             name=f'{name_prefix}delete_job',
         ),
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/<str:job_id>/requeue/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/<str:job_id>/requeue/',
             maybe_wrap(views.requeue_job_view),
             name=f'{name_prefix}requeue_job',
         ),
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/<str:job_id>/enqueue/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/<str:job_id>/enqueue/',
             maybe_wrap(views.enqueue_job),
             name=f'{name_prefix}enqueue_job',
         ),
         path(
-            'connections/<int:connection_index>/queues/<str:queue_name>/<str:job_id>/stop/',
+            'connections/<int:connection_index>/queues/<rq_queue:queue_name>/<str:job_id>/stop/',
             maybe_wrap(views.stop_job),
             name=f'{name_prefix}stop_job',
         ),
@@ -157,12 +178,12 @@ def get_admin_urlpatterns(name_prefix: str = '', view_wrapper: Callable | None =
         ),
         # Workers are listed per queue, since the view filters a database's workers by queue name.
         path(
-            'connections/<int:connection_index>/workers/<str:queue_name>/',
+            'connections/<int:connection_index>/workers/<rq_queue:queue_name>/',
             maybe_wrap(views.workers),
             name=f'{name_prefix}workers',
         ),
         path(
-            'connections/<int:connection_index>/workers/<str:queue_name>/<str:key>/',
+            'connections/<int:connection_index>/workers/<rq_queue:queue_name>/<str:key>/',
             maybe_wrap(views.worker_details),
             name=f'{name_prefix}worker_details',
         ),

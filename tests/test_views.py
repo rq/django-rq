@@ -75,6 +75,20 @@ class ViewTest(DjangoRQTestCase):
             response = self.client.get(reverse('admin:django_rq_queue_details', args=args))
             self.assertEqual(response.status_code, 404, args)
 
+    @override_settings(
+        RQ_QUEUES={
+            name: {'HOST': REDIS_CONFIG_1.host, 'PORT': REDIS_CONFIG_1.port, 'DB': REDIS_CONFIG_1.db}
+            for name in ('billing/eu', '50%off')
+        }
+    )
+    def test_queue_names_with_url_reserved_characters(self):
+        """The dashboard links to queues whose names contain `/` or `%`, and the links open them."""
+        response = self.client.get(reverse('admin:django_rq_home'))
+        for name in ('billing/eu', '50%off'):
+            url = reverse('admin:django_rq_jobs', args=[get_connection_index(name), name])
+            self.assertContains(response, url)
+            self.assertEqual(self.client.get(url).context['queue'].name, name)
+
     def test_job_details(self):
         """Job data is displayed properly"""
         queue = get_queue('default')
