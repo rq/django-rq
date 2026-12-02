@@ -21,7 +21,7 @@
         <a href="{% url 'admin:index' %}">Home</a> &rsaquo;
         <a href="{% rq_url 'home' %}">Django RQ</a> &rsaquo;
         <a href = "{% rq_url 'workers' connection_index queue.name %}">{{ queue.name }} Workers</a> &rsaquo;
-        <a href = "{% rq_url 'worker_details' connection_index queue.name worker.name %}">{{ worker.name }}</a>
+        {{ worker.name }}
     </div>
 {% endblock %}
 

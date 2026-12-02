@@ -830,6 +830,10 @@ class ViewTest(DjangoRQTestCase):
             reverse('admin:django_rq_worker_details', args=[connection_index, 'django_rq_test', worker.key])
         )
         self.assertEqual(response.context['worker'], worker)
+        # The view looks workers up by key, so a link built from the bare name would be broken
+        self.assertNotContains(
+            response, reverse('admin:django_rq_worker_details', args=[connection_index, 'django_rq_test', worker.name])
+        )
 
     @override_settings(
         RQ_QUEUES={
