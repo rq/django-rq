@@ -15,7 +15,7 @@ from django_rq import get_queue
 from .base import DjangoRQTestCase
 from .fixtures import say_hello
 from .redis_config import REDIS_CONFIG_1
-from .utils import get_queue_index
+from .utils import get_connection_index
 
 
 @override_settings(
@@ -57,43 +57,43 @@ class AuthenticatedAdminURLTest(DjangoRQTestCase):
 
     def test_queue_jobs_url(self):
         """Verify queue jobs view accessible via admin URLs"""
-        queue_index = get_queue_index('default')
-        response = self.client.get(reverse('admin:django_rq_jobs', args=[queue_index]))
+        connection_index = get_connection_index('default')
+        response = self.client.get(reverse('admin:django_rq_jobs', args=[connection_index, 'default']))
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'django_rq/jobs.html')
 
     def test_workers_url(self):
         """Verify workers view accessible via admin URLs"""
-        queue_index = get_queue_index('default')
-        response = self.client.get(reverse('admin:django_rq_workers', args=[queue_index]))
+        connection_index = get_connection_index('default')
+        response = self.client.get(reverse('admin:django_rq_workers', args=[connection_index, 'default']))
         self.assertEqual(response.status_code, 200)
 
     def test_job_detail_url(self):
         """Verify job detail view accessible via admin URLs"""
         queue = get_queue('default')
         job = queue.enqueue(say_hello)
-        queue_index = get_queue_index('default')
+        connection_index = get_connection_index('default')
 
-        response = self.client.get(reverse('admin:django_rq_job_detail', args=[queue_index, job.id]))
+        response = self.client.get(reverse('admin:django_rq_job_detail', args=[connection_index, 'default', job.id]))
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'django_rq/job_detail.html')
 
     def test_failed_jobs_url(self):
         """Verify failed jobs registry accessible via admin URLs"""
-        queue_index = get_queue_index('default')
-        response = self.client.get(reverse('admin:django_rq_failed_jobs', args=[queue_index]))
+        connection_index = get_connection_index('default')
+        response = self.client.get(reverse('admin:django_rq_failed_jobs', args=[connection_index, 'default']))
         self.assertEqual(response.status_code, 200)
 
     def test_finished_jobs_url(self):
         """Verify finished jobs registry accessible via admin URLs"""
-        queue_index = get_queue_index('default')
-        response = self.client.get(reverse('admin:django_rq_finished_jobs', args=[queue_index]))
+        connection_index = get_connection_index('default')
+        response = self.client.get(reverse('admin:django_rq_finished_jobs', args=[connection_index, 'default']))
         self.assertEqual(response.status_code, 200)
 
     def test_scheduled_jobs_url(self):
         """Verify scheduled jobs registry accessible via admin URLs"""
-        queue_index = get_queue_index('default')
-        response = self.client.get(reverse('admin:django_rq_scheduled_jobs', args=[queue_index]))
+        connection_index = get_connection_index('default')
+        response = self.client.get(reverse('admin:django_rq_scheduled_jobs', args=[connection_index, 'default']))
         self.assertEqual(response.status_code, 200)
 
     @override_settings(ROOT_URLCONF='tests.default_with_custom_mount_urls')

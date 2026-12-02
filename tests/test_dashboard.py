@@ -300,11 +300,11 @@ class TestURLConfiguration(unittest.TestCase):
             url = reverse('django_rq:home')
             self.assertEqual(url, '/')
 
-            url = reverse('django_rq:jobs', kwargs={'queue_index': 0})
-            self.assertEqual(url, '/queues/0/')
+            url = reverse('django_rq:jobs', kwargs={'connection_index': 0, 'queue_name': 'default'})
+            self.assertEqual(url, '/connections/0/queues/default/')
 
-            url = reverse('django_rq:failed_jobs', kwargs={'queue_index': 0})
-            self.assertEqual(url, '/queues/0/failed/')
+            url = reverse('django_rq:failed_jobs', kwargs={'connection_index': 0, 'queue_name': 'default'})
+            self.assertEqual(url, '/connections/0/queues/default/failed/')
 
             url = reverse('admin:index')
             self.assertEqual(url, '/admin/')
@@ -533,7 +533,7 @@ class TestLinkAuth(SimpleTestCase):
         self.assertEqual(self.client.get('/').status_code, 403)
 
         # The token is only redeemed by GET /, the link the CLI prints.
-        self.assertEqual(self.client.get(f'/queues/0/?token={TOKEN}').status_code, 403)
+        self.assertEqual(self.client.get(f'/connections/0/queues/default/?token={TOKEN}').status_code, 403)
         self.assertEqual(self.client.post(f'/?token={TOKEN}').status_code, 403)
         self.assertEqual(self.client.get('/').status_code, 403)
 
@@ -543,7 +543,7 @@ class TestLinkAuth(SimpleTestCase):
         self.assertEqual(response['Cache-Control'], 'no-store')
         self.assertEqual(response['Referrer-Policy'], 'no-referrer')
         self.assertEqual(self.client.get('/').status_code, 200)
-        self.assertEqual(self.client.get('/queues/0/').status_code, 200)
+        self.assertEqual(self.client.get('/connections/0/queues/default/').status_code, 200)
 
         forged = Client()
         forged.cookies[settings.SESSION_COOKIE_NAME] = 'forged'
@@ -566,7 +566,7 @@ class TestLinkAuth(SimpleTestCase):
                 self.assertEqual(client.get('/').status_code, 403)
 
     def test_mutating_requests_need_a_session_and_a_csrf_token(self):
-        url = '/queues/0/empty/'
+        url = '/connections/0/queues/default/empty/'
         data = {'queue_name': self.queue.name}
 
         self.assertEqual(self.client.post(url, data).status_code, 403)
@@ -604,7 +604,7 @@ from django.test import Client
 
 client = Client(raise_request_exception=True, HTTP_HOST='127.0.0.1')
 client.get('/?token=test-token')
-for path in ('/', '/queues/0/'):
+for path in ('/', '/connections/0/queues/default/'):
     print(path, client.get(path).status_code)
 """
 
@@ -633,7 +633,7 @@ class TestLinkAuthWithRealSettings(unittest.TestCase):
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.split('\n')[:2], ['/ 200', '/queues/0/ 200'])
+        self.assertEqual(result.stdout.split('\n')[:2], ['/ 200', '/connections/0/queues/default/ 200'])
 
 
 class TestLinkAuthHelpers(unittest.TestCase):

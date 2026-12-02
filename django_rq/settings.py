@@ -21,19 +21,9 @@ def get_queues_list() -> list[dict[str, Any]]:
     return [{'name': queue_name, 'connection_config': config} for queue_name, config in sorted(queues.items())]
 
 
-def get_queues_map() -> dict[str, int]:
-    """
-    Build QUEUES_MAP from current RQ_QUEUES setting.
-
-    Returns a dict mapping queue name to its index in QUEUES_LIST.
-    """
-    queues_list = get_queues_list()
-    return {q['name']: idx for idx, q in enumerate(queues_list)}
-
-
 def __getattr__(name):
     """
-    Provide dynamic access to QUEUES, QUEUES_LIST and QUEUES_MAP.
+    Provide dynamic access to QUEUES and QUEUES_LIST.
 
     This ensures settings changes (e.g., via override_settings in tests) are
     respected, and maintains backwards compatibility.
@@ -52,15 +42,6 @@ def __getattr__(name):
             stacklevel=2,
         )
         return get_queues_list()
-    elif name == 'QUEUES_MAP':
-        import warnings
-
-        warnings.warn(
-            "Importing QUEUES_MAP directly is deprecated. Use get_queues_map() instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return get_queues_map()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

@@ -26,7 +26,7 @@ from django_rq.connection_utils import get_connection
 from django_rq.decorators import job
 from django_rq.jobs import get_job_class
 from django_rq.management.commands import rqworker
-from django_rq.queues import DjangoRQ, get_queue, get_queue_by_index, get_queues
+from django_rq.queues import DjangoRQ, get_queue, get_queue_by_connection, get_queues
 from django_rq.templatetags.django_rq import force_escape, job_status, timestamp_tooltip, to_localtime
 from django_rq.utils import get_displayable_connection_kwargs, get_scheduler_pid
 from django_rq.workers import get_worker, get_worker_class
@@ -104,15 +104,24 @@ class QueuesTest(DjangoRQTestCase):
     @override_settings(
         RQ_QUEUES={
             'z-default': QUEUES['default'],
-            'a-custom': {**QUEUES['test1'], 'ASYNC': False},
+            'a-custom': {**QUEUES['test1'], 'ASYNC': False, 'USERNAME': 'first'},
+            # Same database as `a-custom`, so the same group, but its own credentials.
+            'b-second': {**QUEUES['test1'], 'USERNAME': 'second'},
         }
     )
-    def test_get_queue_by_index_uses_queue_configuration(self):
-        queue = get_queue_by_index(0)
-        self.assertEqual(queue.name, 'a-custom')
+    def test_get_queue_by_connection(self):
+        """Resolves a name on its own connection only, keeping the queue's configuration."""
+        # Groups are ordered by first queue name, so `a-custom`'s database comes first.
+        queue = get_queue_by_connection(0, 'a-custom')
         self.assertIsInstance(queue, DummyQueue)
         self.assertFalse(queue.is_async)
         self.assertEqual(queue._default_timeout, 400)
+
+        queue = get_queue_by_connection(0, 'b-second')
+        self.assertEqual(queue.connection.connection_pool.connection_kwargs['username'], 'second')
+
+        with self.assertRaises(KeyError):
+            get_queue_by_connection(0, 'z-default')
 
     def test_get_queue_default(self):
         """

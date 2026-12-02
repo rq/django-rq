@@ -12,7 +12,6 @@ from django.urls import reverse
 from rq.cron import CronJob
 
 from django_rq import get_connection
-from django_rq.connection_utils import get_connection_by_index, get_connection_identity
 from django_rq.cron import (
     CRON_JOB_HISTORY_SUPPORTED,
     DjangoCronScheduler,
@@ -157,6 +156,7 @@ class CronTest(DjangoRQTestCase):
         with override_settings(RQ_QUEUES={}):
             with self.assertRaisesMessage(ValueError, "No queue in RQ_QUEUES uses this scheduler's Redis connection."):
                 _ = scheduler.connection_index
+            self.assertEqual(scheduler.queue_names, [])
 
     @override_settings(
         RQ_QUEUES={
@@ -176,10 +176,7 @@ class CronTest(DjangoRQTestCase):
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0].connection_index, scheduler.connection_index)
         self.assertEqual(scheduler.connection_index, 1)
-        self.assertEqual(
-            get_connection_identity(get_connection_by_index(scheduler.connection_index)),
-            get_connection_identity(scheduler.connection),
-        )
+        self.assertEqual(scheduler.queue_names, ['b-tcp', 'c-url'])
 
 
 class CronCommandTest(DjangoRQTestCase):
@@ -306,6 +303,8 @@ class CronViewTest(DjangoRQTestCase):
             self.assertContains(response, 'default')
             self.assertContains(response, 'Every 60 seconds')
             self.assertContains(response, 'Cron: */5 * * * *')
+            # The queue is configured on the scheduler's connection, so it links there
+            self.assertContains(response, reverse(f'{prefix}queue_details', args=[connection_index, 'default']))
 
             # Each cron job's name links to its job history, where RQ provides one
             if CRON_JOB_HISTORY_SUPPORTED:
@@ -387,9 +386,9 @@ class CronViewTest(DjangoRQTestCase):
             self.assertContains(response, 'expired or deleted')
 
             # Only the job that still exists links to its job detail page
-            queue_index = response.context['queue_index']
-            self.assertContains(response, reverse(f'{prefix}job_detail', args=[queue_index, kept.id]))
-            self.assertNotContains(response, reverse(f'{prefix}job_detail', args=[queue_index, deleted.id]))
+            queue_args = [scheduler.connection_index, 'default']
+            self.assertContains(response, reverse(f'{prefix}job_detail', args=[*queue_args, kept.id]))
+            self.assertNotContains(response, reverse(f'{prefix}job_detail', args=[*queue_args, deleted.id]))
 
     def test_cron_job_detail_view_404s(self):
         """Cron job detail 404s on unknown cron jobs, schedulers and connection indexes."""

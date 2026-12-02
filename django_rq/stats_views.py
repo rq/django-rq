@@ -70,7 +70,7 @@ def stats(request: HttpRequest) -> HttpResponse:
     # URLs are built here rather than in the template, because a key the URL resolver
     # refuses would make `{% rq_url %}` raise mid-render and take the dashboard down.
     for rate_limit in rate_limits:
-        rate_limit['url'] = rate_limit_url(request, rate_limit['queue_index'], rate_limit['key'])
+        rate_limit['url'] = rate_limit_url(request, rate_limit['connection_index'], rate_limit['key'])
 
     context_data = {
         **each_context(request),

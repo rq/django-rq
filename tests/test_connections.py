@@ -13,7 +13,7 @@ from django_rq.connection_utils import (
     SentinelAddress,
     TCPAddress,
     get_connection,
-    get_connection_by_index,
+    get_connection_group,
     get_connection_groups,
     get_connection_identity,
     get_redis_connection,
@@ -218,10 +218,10 @@ class ConnectionIdentityTest(SimpleTestCase):
                 (ConnectionIdentity(ConnectionType.TCP, TCPAddress('localhost', 6379), 1), ['z-other-db']),
             ],
         )
-        self.assertEqual(
-            get_connection_identity(get_connection_by_index(1)),
-            ConnectionIdentity(ConnectionType.TCP, TCPAddress('localhost', 6379), 1),
-        )
+        # Out of range and negative indexes both fail, rather than counting from the end.
+        for index in (2, -1):
+            with self.assertRaises(IndexError):
+                get_connection_group(index)
         self.assertEqual([q.name for q in get_queues('a-url', 'b-explicit')], ['a-url', 'b-explicit'])
         with self.assertRaises(ValueError):
             get_queues('a-url', 'z-other-db')
@@ -231,6 +231,29 @@ class ConnectionIdentityTest(SimpleTestCase):
         self.assertEqual(get_connection_identity(Redis.from_url('redis:///0')), identity)
         self.assertEqual(get_connection_identity(Redis.from_url('rediss://localhost')), identity)
         self.assertEqual(get_connection_identity(get_redis_connection({'HOST': None, 'PORT': 6379})), identity)
+
+    def test_redis_client_kwargs_are_used_with_every_connection_type(self):
+        """REDIS_CLIENT_KWARGS reach the client for URL, TLS URL, UNIX socket and HOST configs."""
+        client_kwargs = {'socket_timeout': 7, 'client_name': 'django-rq-test'}
+        configs = [
+            {'URL': 'redis://localhost:6379/0'},
+            {'URL': 'rediss://localhost:6379/0'},
+            {'UNIX_SOCKET_PATH': '/tmp/redis.sock', 'DB': 0},
+            {'HOST': 'localhost', 'PORT': 6379, 'DB': 0},
+        ]
+        for config in configs:
+            with self.subTest(config=config):
+                connection = get_redis_connection({**config, 'REDIS_CLIENT_KWARGS': client_kwargs})
+                kwargs = connection.connection_pool.connection_kwargs
+                self.assertEqual(kwargs['socket_timeout'], 7)
+                self.assertEqual(kwargs['client_name'], 'django-rq-test')
+
+    def test_redis_client_kwargs_can_override_ssl_cert_reqs(self):
+        """The README example passes ssl_cert_reqs through REDIS_CLIENT_KWARGS."""
+        for config in ({'URL': 'rediss://localhost:6379/0'}, {'HOST': 'localhost', 'PORT': 6379, 'SSL': True}):
+            with self.subTest(config=config):
+                connection = get_redis_connection({**config, 'REDIS_CLIENT_KWARGS': {'ssl_cert_reqs': None}})
+                self.assertIsNone(connection.connection_pool.connection_kwargs['ssl_cert_reqs'])
 
     def test_unix_socket_path_and_database(self):
         socket = get_redis_connection({'UNIX_SOCKET_PATH': '/tmp/redis.sock', 'DB': 2})
@@ -280,9 +303,9 @@ class ConnectionIdentityTest(SimpleTestCase):
     @override_settings(RQ_QUEUES={'a-invalid': {}, 'b-valid': {'URL': 'redis://localhost'}})
     def test_failed_connections_keep_their_index(self):
         with self.assertRaises(KeyError):
-            get_connection_by_index(0)
+            get_connection_group(0).connection
         self.assertEqual(
-            get_connection_identity(get_connection_by_index(1)),
+            get_connection_identity(get_connection_group(1).connection),
             ConnectionIdentity(ConnectionType.TCP, TCPAddress('localhost', 6379), 0),
         )
 

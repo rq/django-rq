@@ -28,7 +28,7 @@
     <div class="breadcrumbs">
         <a href="{% url 'admin:index' %}">Home</a> &rsaquo;
         <a href="{% rq_url 'home' %}">Django RQ</a> &rsaquo;
-        <a href="{% rq_url 'queue_details' queue_index %}">{{ queue.name }}</a>
+        <a href="{% rq_url 'queue_details' connection_index queue.name %}">{{ queue.name }}</a>
     </div>
 {% endblock %}
 
@@ -41,7 +41,7 @@
     <div class="module" id="changelist">
         <div class="changelist-form-container">
           <div>
-            <form id="changelist-form" action="{% rq_url 'confirm_action' queue_index %}" method="post">
+            <form id="changelist-form" action="{% rq_url 'confirm_action' connection_index queue.name %}" method="post">
                 {% csrf_token %}
                 <div class="actions">
                     <label>Actions:
@@ -94,7 +94,7 @@
                                         <input class="action-select" name="_selected_action" type="checkbox" value="{{ execution.job.id }}">
                                     </td>
                                     <th>
-                                        <a href="{% rq_url 'job_detail' queue_index execution.job_id %}">
+                                        <a href="{% rq_url 'job_detail' connection_index queue.name execution.job_id %}">
                                             {{ execution.id }}
                                         </a>
                                     </th>

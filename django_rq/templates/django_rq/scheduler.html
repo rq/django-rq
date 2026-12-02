@@ -84,9 +84,13 @@
                                     <input class="action-select" name="_selected_action" type="checkbox" value="{{ job.id }}">
                                 </td>
                                 <td>
-                                    <a href = "{% rq_url 'job_detail' job.queue_index job.id %}">
+                                    {% if job.origin_configured %}
+                                    <a href = "{% rq_url 'job_detail' connection_index job.origin job.id %}">
                                         {{ job.id }}
                                     </a>
+                                    {% else %}
+                                        {{ job.id }}
+                                    {% endif %}
                                 </td>
                                 <td>{{ job.schedule }}</td>
                                 <td>

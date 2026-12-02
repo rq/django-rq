@@ -90,8 +90,8 @@
                             </td>
                             <td class="rq-mono">{{ cron_job.func_name|default:"-" }}</td>
                             <td>
-                                {% if cron_job.queue_index is not None %}
-                                    <a href="{% rq_url 'queue_details' cron_job.queue_index %}">{{ cron_job.queue_name }}</a>
+                                {% if cron_job.queue_configured %}
+                                    <a href="{% rq_url 'queue_details' connection_index cron_job.queue_name %}">{{ cron_job.queue_name }}</a>
                                 {% else %}
                                     {{ cron_job.queue_name|default:"-" }}
                                 {% endif %}
