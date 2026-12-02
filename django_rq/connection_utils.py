@@ -57,18 +57,13 @@ def get_redis_connection(config: dict[str, Any], use_strict_redis: bool = False)
     """
     redis_cls = redis.StrictRedis if use_strict_redis else redis.Redis
 
+    client_kwargs: dict[str, Any] = config.get('REDIS_CLIENT_KWARGS', {})
+
     if 'URL' in config:
+        url_kwargs: dict[str, Any] = {'db': config.get('DB')}
         if config.get('SSL') or config['URL'].startswith('rediss://'):
-            return redis_cls.from_url(
-                config['URL'],
-                db=config.get('DB'),
-                ssl_cert_reqs=config.get('SSL_CERT_REQS', 'required'),
-            )
-        else:
-            return redis_cls.from_url(
-                config['URL'],
-                db=config.get('DB'),
-            )
+            url_kwargs['ssl_cert_reqs'] = config.get('SSL_CERT_REQS', 'required')
+        return redis_cls.from_url(config['URL'], **{**url_kwargs, **client_kwargs})
 
     if 'USE_REDIS_CACHE' in config.keys():
         try:
@@ -90,7 +85,7 @@ def get_redis_connection(config: dict[str, Any], use_strict_redis: bool = False)
             return cache.get_master_client()  # type: ignore[attr-defined]
 
     if 'UNIX_SOCKET_PATH' in config:
-        return redis_cls(unix_socket_path=config['UNIX_SOCKET_PATH'], db=config['DB'])
+        return redis_cls(**{'unix_socket_path': config['UNIX_SOCKET_PATH'], 'db': config['DB'], **client_kwargs})
 
     if 'SENTINELS' in config:
         connection_kwargs: dict[str, Any] = {
@@ -107,16 +102,17 @@ def get_redis_connection(config: dict[str, Any], use_strict_redis: bool = False)
             redis_class=redis_cls,
         )
 
-    return redis_cls(
-        host=config['HOST'],
-        port=config['PORT'],
-        db=config.get('DB', 0),
-        username=config.get('USERNAME', None),
-        password=config.get('PASSWORD'),
-        ssl=config.get('SSL', False),
-        ssl_cert_reqs=config.get('SSL_CERT_REQS', 'required'),
-        **config.get('REDIS_CLIENT_KWARGS', {}),
-    )
+    tcp_kwargs: dict[str, Any] = {
+        'host': config['HOST'],
+        'port': config['PORT'],
+        'db': config.get('DB', 0),
+        'username': config.get('USERNAME', None),
+        'password': config.get('PASSWORD'),
+        'ssl': config.get('SSL', False),
+        'ssl_cert_reqs': config.get('SSL_CERT_REQS', 'required'),
+    }
+    # REDIS_CLIENT_KWARGS may override the keys above (e.g. ``ssl_cert_reqs``)
+    return redis_cls(**{**tcp_kwargs, **client_kwargs})
 
 
 def get_connection(
