@@ -437,6 +437,8 @@ def worker_details(request: HttpRequest, connection_index: int, queue_name: str,
         'worker': worker,
         'queue_names': queue_names,
         'job': worker.get_current_job(),
+        # A worker can serve several queues, so its job may come from another one than `queue`.
+        'configured_queue_names': get_connection_group(connection_index).names,
         'total_working_time': worker.total_working_time * 1000,
     }
     return render(request, 'django_rq/worker_details.html', context_data)
@@ -563,6 +565,8 @@ def job_detail(request: HttpRequest, connection_index: int, queue_name: str, job
         'exc_info': exc_info,
         'dependencies': dependencies,
         'dependents': dependents,
+        # Dependencies can cross queues, so each one links through its own origin.
+        'configured_queue_names': get_connection_group(connection_index).names,
         'can_enqueue': job.get_status() in _ENQUEUEABLE_STATUSES,
         'rate_limit_url': _job_rate_limit_url(request, queue, connection_index, job),
     }

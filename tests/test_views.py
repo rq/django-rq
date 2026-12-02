@@ -499,19 +499,26 @@ class ViewTest(DjangoRQTestCase):
         self.assertContains(response, second_job._dependency_id)
 
     def test_job_details_with_dependents(self):
-        """Dependents are shown on job detail page, deleted dependents show as Deleted"""
+        """Dependencies and dependents link through their own queue; deleted ones show as Deleted"""
         queue = get_queue('default')
         connection_index = get_connection_index('default')
 
         job = queue.enqueue(say_hello)
-        second_job = queue.enqueue(say_hello, depends_on=job)
+        # Same Redis database as `default`, so dependencies can cross between the two queues
+        second_job = get_queue('django_rq_test').enqueue(say_hello, depends_on=job)
         third_job = queue.enqueue(say_hello, depends_on=job)
 
         url = reverse('admin:django_rq_job_detail', args=[connection_index, 'default', job.id])
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, second_job.id)
+        self.assertContains(
+            response, reverse('admin:django_rq_job_detail', args=[connection_index, 'django_rq_test', second_job.id])
+        )
         self.assertContains(response, third_job.id)
+        response = self.client.get(
+            reverse('admin:django_rq_job_detail', args=[connection_index, 'django_rq_test', second_job.id])
+        )
+        self.assertContains(response, url)
 
         # Delete third_job and verify it shows as Deleted
         third_job_id = third_job.id
@@ -521,6 +528,9 @@ class ViewTest(DjangoRQTestCase):
         self.assertContains(response, second_job.id)
         self.assertContains(response, third_job_id)
         self.assertContains(response, 'Deleted')
+        self.assertNotContains(
+            response, reverse('admin:django_rq_job_detail', args=[connection_index, 'default', third_job_id])
+        )
 
     def test_requeue_job(self):
         """
@@ -837,13 +847,17 @@ class ViewTest(DjangoRQTestCase):
         """Worker index page should show workers for a specific queue"""
         connection_index = get_connection_index('django_rq_test')
 
-        worker = get_worker('django_rq_test', name=uuid.uuid4().hex)
+        worker = get_worker('django_rq_test', 'default', name=uuid.uuid4().hex)
         worker.register_birth()
+        # The worker is listed under `django_rq_test` while working on a job from `default`
+        job = get_queue('default').enqueue(say_hello)
 
-        response = self.client.get(
-            reverse('admin:django_rq_worker_details', args=[connection_index, 'django_rq_test', worker.key])
-        )
+        with mock.patch('rq.worker.Worker.get_current_job', return_value=job):
+            response = self.client.get(
+                reverse('admin:django_rq_worker_details', args=[connection_index, 'django_rq_test', worker.key])
+            )
         self.assertEqual(response.context['worker'], worker)
+        self.assertContains(response, reverse('admin:django_rq_job_detail', args=[connection_index, 'default', job.id]))
         # The view looks workers up by key, so a link built from the bare name would be broken
         self.assertNotContains(
             response, reverse('admin:django_rq_worker_details', args=[connection_index, 'django_rq_test', worker.name])

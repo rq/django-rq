@@ -161,7 +161,7 @@
                     <tbody>
                         {% for dependency in dependencies %}
                         <tr>
-                            <td><a href="{% rq_url 'job_detail' connection_index queue.name dependency.0 %}">{{ dependency.0 }}</a></td>
+                            <td>{% if dependency.1 and dependency.1.origin in configured_queue_names %}<a href="{% rq_url 'job_detail' connection_index dependency.1.origin dependency.0 %}">{{ dependency.0 }}</a>{% else %}{{ dependency.0 }}{% endif %}</td>
                             <td>{% if dependency.1 %}{{ dependency.1.func_name }}{% else %}Deleted{% endif %}</td>
                         </tr>
                         {% endfor %}
@@ -183,7 +183,7 @@
                     <tbody>
                         {% for dependent in dependents %}
                         <tr>
-                            <td><a href="{% rq_url 'job_detail' connection_index queue.name dependent.0 %}">{{ dependent.0 }}</a></td>
+                            <td>{% if dependent.1 and dependent.1.origin in configured_queue_names %}<a href="{% rq_url 'job_detail' connection_index dependent.1.origin dependent.0 %}">{{ dependent.0 }}</a>{% else %}{{ dependent.0 }}{% endif %}</td>
                             <td>{% if dependent.1 %}{{ dependent.1.func_name }}{% else %}Deleted{% endif %}</td>
                         </tr>
                         {% endfor %}

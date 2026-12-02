@@ -74,7 +74,7 @@
                 <label class="required">Current Job:</label>
                 <div class="data">
                     {{ job.func_name }}
-                    (<a href = "{% rq_url 'job_detail' connection_index queue.name job.id %}">{{ job.id }}</a>)
+                    ({% if job.origin in configured_queue_names %}<a href = "{% rq_url 'job_detail' connection_index job.origin job.id %}">{{ job.id }}</a>{% else %}{{ job.id }}{% endif %})
                 </div>
             </div>
         </div>
