@@ -21,7 +21,7 @@
     <div class="breadcrumbs">
         <a href="{% url 'admin:index' %}">Home</a> &rsaquo;
         <a href="{% rq_url 'home' %}">Django RQ</a> &rsaquo;
-        <a href="{% rq_url 'queue_details' queue_index %}">{{ queue.name }}</a> &rsaquo;
+        <a href="{% rq_url 'queue_details' connection_index queue.name %}">{{ queue.name }}</a> &rsaquo;
         Delete All
     </div>
 {% endblock %}
@@ -67,12 +67,12 @@
             </p>
             <div class="submit-row">
                 <input type="submit" value="Yes, delete all failed jobs">
-                <a href="{% rq_url 'failed_jobs' queue_index %}" class="cancel-link">No, take me back</a>
+                <a href="{% rq_url 'failed_jobs' connection_index queue.name %}" class="cancel-link">No, take me back</a>
             </div>
         </form>
     {% else %}
         <p class="rq-quiet">No failed jobs to delete.</p>
-        <p><a href="{% rq_url 'failed_jobs' queue_index %}">Back to failed jobs</a></p>
+        <p><a href="{% rq_url 'failed_jobs' connection_index queue.name %}">Back to failed jobs</a></p>
     {% endif %}
 
 </div>

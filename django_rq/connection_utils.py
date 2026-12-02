@@ -238,6 +238,14 @@ def get_unique_connection_configs(config: dict[str, dict[str, Any]] | None = Non
     return connection_configs
 
 
-def get_connection_by_index(index: int) -> Redis:
-    """Return a client for the database at the specified group index."""
-    return get_connection_groups()[index].connection
+def get_connection_group(index: int) -> ConnectionGroup:
+    """Return the group at `index` in `get_connection_groups()`.
+
+    Raises:
+        IndexError: if there is no group at `index`. Negative indexes are rejected rather than
+            counted from the end, since the index comes from dashboard URLs.
+    """
+    groups = get_connection_groups()
+    if not 0 <= index < len(groups):
+        raise IndexError(f'No connection at index {index}')
+    return groups[index]

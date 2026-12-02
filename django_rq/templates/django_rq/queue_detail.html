@@ -69,37 +69,37 @@
                     <div class="rq-field">
                         <div class="rq-field-label">Queued</div>
                         <div class="rq-field-value">
-                            <a href="{% rq_url 'jobs' queue_index %}">{{ num_jobs|floatformat:"0g" }}</a>
+                            <a href="{% rq_url 'jobs' connection_index queue.name %}">{{ num_jobs|floatformat:"0g" }}</a>
                         </div>
                     </div>
                     <div class="rq-field">
                         <div class="rq-field-label">Started</div>
                         <div class="rq-field-value">
-                            <a href="{% rq_url 'started_jobs' queue_index %}">{{ num_started|floatformat:"0g" }}</a>
+                            <a href="{% rq_url 'started_jobs' connection_index queue.name %}">{{ num_started|floatformat:"0g" }}</a>
                         </div>
                     </div>
                     <div class="rq-field">
                         <div class="rq-field-label">Deferred</div>
                         <div class="rq-field-value">
-                            <a href="{% rq_url 'deferred_jobs' queue_index %}">{{ num_deferred|floatformat:"0g" }}</a>
+                            <a href="{% rq_url 'deferred_jobs' connection_index queue.name %}">{{ num_deferred|floatformat:"0g" }}</a>
                         </div>
                     </div>
                     <div class="rq-field">
                         <div class="rq-field-label">Finished</div>
                         <div class="rq-field-value">
-                            <a href="{% rq_url 'finished_jobs' queue_index %}">{{ num_finished|floatformat:"0g" }}</a>
+                            <a href="{% rq_url 'finished_jobs' connection_index queue.name %}">{{ num_finished|floatformat:"0g" }}</a>
                         </div>
                     </div>
                     <div class="rq-field">
                         <div class="rq-field-label">Failed</div>
                         <div class="rq-field-value">
-                            <a href="{% rq_url 'failed_jobs' queue_index %}">{{ num_failed|floatformat:"0g" }}</a>
+                            <a href="{% rq_url 'failed_jobs' connection_index queue.name %}">{{ num_failed|floatformat:"0g" }}</a>
                         </div>
                     </div>
                     <div class="rq-field">
                         <div class="rq-field-label">Scheduled</div>
                         <div class="rq-field-value">
-                            <a href="{% rq_url 'scheduled_jobs' queue_index %}">{{ num_scheduled|floatformat:"0g" }}</a>
+                            <a href="{% rq_url 'scheduled_jobs' connection_index queue.name %}">{{ num_scheduled|floatformat:"0g" }}</a>
                         </div>
                     </div>
                 </div>
@@ -113,7 +113,7 @@
                         <div class="rq-field-value">
                             {% if oldest_queued_job %}
                                 <div>{{ oldest_queued_job.enqueued_at|timestamp_tooltip }}</div>
-                                <a href="{% rq_url 'job_detail' queue_index oldest_queued_job.id %}" class="rq-mono">{{ oldest_queued_job.id }}</a>
+                                <a href="{% rq_url 'job_detail' connection_index queue.name oldest_queued_job.id %}" class="rq-mono">{{ oldest_queued_job.id }}</a>
                             {% else %}—{% endif %}
                         </div>
                     </div>
@@ -122,7 +122,7 @@
                         <div class="rq-field-value">
                             {% if newest_queued_job %}
                                 <div>{{ newest_queued_job.enqueued_at|timestamp_tooltip }}</div>
-                                <a href="{% rq_url 'job_detail' queue_index newest_queued_job.id %}" class="rq-mono">{{ newest_queued_job.id }}</a>
+                                <a href="{% rq_url 'job_detail' connection_index queue.name newest_queued_job.id %}" class="rq-mono">{{ newest_queued_job.id }}</a>
                             {% else %}—{% endif %}
                         </div>
                     </div>
@@ -135,7 +135,7 @@
                     <div class="rq-field">
                         <div class="rq-field-label">Workers</div>
                         <div class="rq-field-value">
-                            <a href="{% rq_url 'workers' queue_index %}">{{ num_workers|floatformat:"0g" }}</a>
+                            <a href="{% rq_url 'workers' connection_index queue.name %}">{{ num_workers|floatformat:"0g" }}</a>
                         </div>
                     </div>
                     {% if scheduler_pid is not False %}

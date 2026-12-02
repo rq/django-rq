@@ -13,7 +13,7 @@
     <div class="breadcrumbs">
         <a href="{% url 'admin:index' %}">Home</a> &rsaquo;
         <a href="{% rq_url 'home' %}">Django RQ</a> &rsaquo;
-        <a href = "{% rq_url 'queue_details' queue_index %}">{{ queue.name }}</a> &rsaquo;
+        <a href = "{% rq_url 'queue_details' connection_index queue.name %}">{{ queue.name }}</a> &rsaquo;
         {{ action|capfirst }}
     </div>
 {% endblock %}
@@ -24,13 +24,13 @@
 
 <div id="content-main">
     <p>
-        Are you sure you want to <b>{{ action|capfirst }}</b> the following jobs from <a href="{% rq_url 'queue_details' queue_index %}" target="_blank">{{ queue.name }}</a>?
+        Are you sure you want to <b>{{ action|capfirst }}</b> the following jobs from <a href="{% rq_url 'queue_details' connection_index queue.name %}" target="_blank">{{ queue.name }}</a>?
     </p>
 
     <div class="module" id="changelist">
         <div class="changelist-form-container">
           <div>
-            <form action="{% rq_url 'actions' queue_index %}" method="post">
+            <form action="{% rq_url 'actions' connection_index queue.name %}" method="post">
                 {% csrf_token %}
                 <div class="results">
                     <table id="result_list">
@@ -52,7 +52,7 @@
                                         <td colspan="5"><em>(no longer available)</em></td>
                                     {% else %}
                                         <th>
-                                            <a href="{% rq_url 'job_detail' queue_index job.id %}" target="_blank">
+                                            <a href="{% rq_url 'job_detail' connection_index queue.name job.id %}" target="_blank">
                                                 {{ job.id }}
                                             </a>
                                         </th>

@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import datetime, timezone
 from functools import cached_property
 from typing import Any, cast
@@ -8,8 +8,7 @@ from redis import Redis
 from rq.cron import CronJob, CronScheduler
 from rq.utils import as_text
 
-from .connection_utils import get_connection, get_connection_groups, get_connection_identity
-from .settings import get_queues_map
+from .connection_utils import get_connection, get_connection_group, get_connection_groups, get_connection_identity
 
 # `CronJob.get_job_ids()` and the job history sorted set backing it were added in RQ 2.11
 CRON_JOB_HISTORY_SUPPORTED = hasattr(CronJob, 'get_job_ids')
@@ -38,15 +37,14 @@ def get_cron_job_history(
     return [(as_text(job_id), datetime.fromtimestamp(score, tz=timezone.utc)) for job_id, score in entries]
 
 
-def get_cron_job_data(cron_job: CronJob, queues_map: dict[str, int] | None = None) -> dict[str, Any]:
+def get_cron_job_data(cron_job: CronJob, queue_names: Collection[str]) -> dict[str, Any]:
     """
     Returns a dict describing `cron_job` for display purposes.
 
-    `queue_index` is None when the cron job's queue is not present in RQ_QUEUES, in which case
-    the dashboard can't link to that queue's views.
+    `queue_names` are the queues configured on the cron scheduler's connection.
+    `queue_configured` is False when the cron job's queue is not among them, in which case the
+    dashboard can't link to that queue's views.
     """
-    if queues_map is None:
-        queues_map = get_queues_map()
 
     if cron_job.cron:
         schedule = f"Cron: {cron_job.cron}"
@@ -68,7 +66,7 @@ def get_cron_job_data(cron_job: CronJob, queues_map: dict[str, int] | None = Non
         "name": getattr(cron_job, 'name', None) or cron_job.func_name,
         "func_name": cron_job.func_name,
         "queue_name": cron_job.queue_name,
-        "queue_index": queues_map.get(cron_job.queue_name),
+        "queue_configured": cron_job.queue_name in queue_names,
         "schedule": schedule,
         "latest_enqueue_time": cron_job.latest_enqueue_time,
         "next_enqueue_time": cron_job.next_enqueue_time,
@@ -204,10 +202,18 @@ class DjangoCronScheduler(CronScheduler):
                 return index
         raise ValueError("No queue in RQ_QUEUES uses this scheduler's Redis connection.")
 
+    @cached_property
+    def queue_names(self) -> list[str]:
+        """Return the names of the RQ_QUEUES queues on this scheduler's Redis database."""
+        try:
+            return get_connection_group(self.connection_index).names
+        except ValueError:
+            # The scheduler has no connection yet, or no configured queue uses it.
+            return []
+
     def get_jobs_data(self) -> list[dict[str, Any]]:
         """Returns a list of dicts describing each registered cron job for display purposes."""
-        queues_map = get_queues_map()
-        return [get_cron_job_data(job, queues_map) for job in self.get_jobs()]
+        return [get_cron_job_data(job, self.queue_names) for job in self.get_jobs()]
 
     @classmethod
     def all(cls, connection: Redis, cleanup: bool = True) -> list['DjangoCronScheduler']:  # type: ignore[override]

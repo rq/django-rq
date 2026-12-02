@@ -82,42 +82,42 @@
                             {% for queue in queues %}
                             <tr class="{% cycle 'row1' 'row2' %}">
                                 <th>
-                                    <a href="{% rq_url 'queue_details' queue.index %}">
+                                    <a href="{% rq_url 'queue_details' queue.connection_index queue.name %}">
                                         {{ queue.name }}
                                     </a>
                                 </th>
                                 <th class="rq-num">
-                                    <a href="{% rq_url 'workers' queue.index %}">
+                                    <a href="{% rq_url 'workers' queue.connection_index queue.name %}">
                                         {{ queue.workers|floatformat:"0g" }}
                                     </a>
                                 </th>
                                 <th class="rq-num">
-                                    <a href="{% rq_url 'jobs' queue.index %}">
+                                    <a href="{% rq_url 'jobs' queue.connection_index queue.name %}">
                                         {{ queue.jobs|floatformat:"0g" }}
                                     </a>
                                 </th>
                                 <th class="rq-num">
-                                    <a href="{% rq_url 'started_jobs' queue.index %}">
+                                    <a href="{% rq_url 'started_jobs' queue.connection_index queue.name %}">
                                         {{ queue.started_jobs|floatformat:"0g" }}
                                     </a>
                                 </th>
                                 <th class="rq-num">
-                                    <a href="{% rq_url 'deferred_jobs' queue.index %}">
+                                    <a href="{% rq_url 'deferred_jobs' queue.connection_index queue.name %}">
                                         {{ queue.deferred_jobs|floatformat:"0g" }}
                                     </a>
                                 </th>
                                 <th class="rq-num">
-                                    <a href="{% rq_url 'finished_jobs' queue.index %}">
+                                    <a href="{% rq_url 'finished_jobs' queue.connection_index queue.name %}">
                                         {{ queue.finished_jobs|floatformat:"0g" }}
                                     </a>
                                 </th>
                                 <th class="rq-num">
-                                    <a href="{% rq_url 'failed_jobs' queue.index %}">
+                                    <a href="{% rq_url 'failed_jobs' queue.connection_index queue.name %}">
                                         {{ queue.failed_jobs|floatformat:"0g" }}
                                     </a>
                                 </th>
                                 <th class="rq-num">
-                                    <a href="{% rq_url 'scheduled_jobs' queue.index %}">
+                                    <a href="{% rq_url 'scheduled_jobs' queue.connection_index queue.name %}">
                                         {{ queue.scheduled_jobs|floatformat:"0g" }}
                                     </a>
                                 </th>
@@ -213,8 +213,8 @@
         </thead>
         {% for scheduler in schedulers %}
         <tr class="{% cycle 'row1' 'row2' %}">
-            <td><a href="{% rq_url 'scheduler_jobs' scheduler.index %}">{{ scheduler.label }}</a></td>
-            <td><a href="{% rq_url 'scheduler_jobs' scheduler.index %}">{{ scheduler.count|floatformat:"0g" }}</a></td>
+            <td><a href="{% rq_url 'scheduler_jobs' scheduler.connection_index %}">{{ scheduler.label }}</a></td>
+            <td><a href="{% rq_url 'scheduler_jobs' scheduler.connection_index %}">{{ scheduler.count|floatformat:"0g" }}</a></td>
         </tr>
         {% endfor %}
     </table>

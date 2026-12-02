@@ -62,8 +62,8 @@
                     <div class="rq-field">
                         <div class="rq-field-label">Queue</div>
                         <div class="rq-field-value">
-                            {% if queue_index is not None %}
-                                <a href="{% rq_url 'queue_details' queue_index %}">{{ cron_job.queue_name }}</a>
+                            {% if cron_job.queue_configured %}
+                                <a href="{% rq_url 'queue_details' connection_index cron_job.queue_name %}">{{ cron_job.queue_name }}</a>
                             {% else %}
                                 {{ cron_job.queue_name }}
                             {% endif %}
@@ -177,11 +177,11 @@
                     </thead>
                     <tbody>
                         {% for entry in history %}
-                            {% if entry.job and queue_index is not None %}
+                            {% if entry.job and cron_job.queue_configured %}
                                 {% with status=entry.job|job_status %}
                                 <tr{% if forloop.first %} class="rq-row-recent"{% endif %}>
                                     <td class="rq-mono rq-nowrap">
-                                        <a href="{% rq_url 'job_detail' queue_index entry.job_id %}">{{ entry.job_id }}</a>
+                                        <a href="{% rq_url 'job_detail' connection_index cron_job.queue_name entry.job_id %}">{{ entry.job_id }}</a>
                                     </td>
                                     <td class="rq-nowrap">{{ entry.enqueued_at|timestamp_tooltip }}</td>
                                     <td class="rq-nowrap">{{ entry.job.ended_at|timestamp_tooltip }}</td>

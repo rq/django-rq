@@ -72,16 +72,16 @@
                         {% for job in jobs %}
                         <tr>
                             <td class="rq-mono rq-nowrap">
-                                {% if job.queue_index is not None %}
-                                    <a href="{% rq_url 'job_detail' job.queue_index job.id %}">{{ job.id }}</a>
+                                {% if job.origin_configured %}
+                                    <a href="{% rq_url 'job_detail' connection_index job.origin job.id %}">{{ job.id }}</a>
                                 {% else %}
                                     {{ job.id }}
                                 {% endif %}
                             </td>
                             <td class="rq-mono">{{ job.callable|default:"—" }}</td>
                             <td>
-                                {% if job.queue_index is not None %}
-                                    <a href="{% rq_url 'queue_details' job.queue_index %}">{{ job.origin }}</a>
+                                {% if job.origin_configured %}
+                                    <a href="{% rq_url 'queue_details' connection_index job.origin %}">{{ job.origin }}</a>
                                 {% else %}
                                     {{ job.origin }}
                                 {% endif %}
