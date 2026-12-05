@@ -46,6 +46,16 @@ from .utils import (
 # the rest: the jobs waiting in a registry with nothing running them yet.
 _ENQUEUEABLE_STATUSES = REQUEUEABLE_STATUSES - {JobStatus.FAILED}
 
+# The job list a job with this status is shown in. Deleting a job returns to it, or to the queue's jobs.
+_JOB_LIST_BY_STATUS = {
+    JobStatus.STARTED: 'started_jobs',
+    JobStatus.FINISHED: 'finished_jobs',
+    JobStatus.FAILED: 'failed_jobs',
+    JobStatus.STOPPED: 'failed_jobs',  # rq keeps stopped jobs in the FailedJobRegistry
+    JobStatus.SCHEDULED: 'scheduled_jobs',
+    JobStatus.DEFERRED: 'deferred_jobs',
+}
+
 
 def rq_viewname(request: HttpRequest, viewname: str) -> str:
     current_app = getattr(request, "current_app", None)
@@ -606,11 +616,12 @@ def delete_job(request: HttpRequest, connection_index: int, queue_name: str, job
     job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
 
     if request.method == 'POST':
+        job_list = _JOB_LIST_BY_STATUS.get(job.get_status(), 'jobs')
         # Remove job id from queue and delete the actual job
         queue.connection.lrem(queue.key, 0, job.id)
         job.delete()
         messages.info(request, f'You have successfully deleted {job.id}')
-        return redirect(rq_viewname(request, "jobs"), connection_index, queue_name)
+        return redirect(rq_viewname(request, job_list), connection_index, queue_name)
 
     context_data = {
         **each_context(request),
