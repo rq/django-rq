@@ -599,6 +599,32 @@ class ViewTest(DjangoRQTestCase):
         self.assertFalse(Job.exists(job.id, connection=queue.connection))
         self.assertNotIn(job.id, queue.job_ids)
 
+    def test_delete_job_redirects_to_job_list(self):
+        """Deleting a job returns to the list of jobs it was in, not always to the queued jobs"""
+        queue = get_queue('django_rq_test')
+        connection_index = get_connection_index('django_rq_test')
+        args = [connection_index, 'django_rq_test']
+
+        failed_job = queue.enqueue(failing_job)
+        finished_job = queue.enqueue(access_self)
+        get_worker('django_rq_test').work(burst=True)
+        queued_job = queue.enqueue(access_self)
+        deferred_job = queue.enqueue(access_self, depends_on=queued_job)
+        scheduled_job = queue.enqueue_at(datetime.now(), access_self)
+
+        for job, list_view in [
+            (failed_job, 'failed_jobs'),
+            (finished_job, 'finished_jobs'),
+            (deferred_job, 'deferred_jobs'),
+            (scheduled_job, 'scheduled_jobs'),
+            (queued_job, 'jobs'),
+        ]:
+            with self.subTest(list_view=list_view):
+                response = self.client.post(reverse('admin:django_rq_delete_job', args=[*args, job.id]))
+                self.assertRedirects(
+                    response, reverse(f'admin:django_rq_{list_view}', args=args), fetch_redirect_response=False
+                )
+
     def test_action_delete_jobs(self):
         queue = get_queue('django_rq_test')
         connection_index = get_connection_index('django_rq_test')
