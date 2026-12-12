@@ -1,3 +1,15 @@
+### Version 4.3 (2026-12-12)
+
+* Django-rq now requires RQ >= 3.0. Thanks @selwin!
+* *Backwards incompatible*: dashboard queue URLs now include the Redis connection index and queue name. Thanks @selwin!
+* Support for RQ's rate limits mechanism. Thanks @selwin!
+* Deleting a failed job now redirects the user back to failed job list page. Thanks @KainanP!
+* To prevent accidental deletions, emptying a queue or clearing failed jobs now require confirmation. Thanks @selwin!
+* `requeue_job()` now only enqueues deferred, scheduled, finished, or failed jobs.  Thanks @selwin!
+* `enqueue_at()` and `enqueue_in()` now respect `COMMIT_MODE`. With `on_db_commit`, scheduled jobs are enqueued after the transaction commits and discarded on rollback. Thanks @selwin!
+* `@job(queue)` now honors the queue’s `DEFAULT_RESULT_TTL` when passed a configured queue object. Thanks @hhoow0093!
+* `REDIS_CLIENT_KWARGS` now applies to Redis URL and Unix socket connections. It can also override defaults such as `ssl_cert_reqs` on host/port connections. Thanks @KainanP!
+
 ### Version 4.2 (2026-08-30)
 * *Backwards incompatible*: admin permission was renamed from `view` to `admin`, since the permission allows data modification. Run `./manage.py migrate` to update existing permissions. If you reference the codename directly (e.g. `user.has_perm('django_rq.view')`, update it to `django_rq.admin` Thanks @terencehonles!
 * Added support for RQ v2.11's CronScheduler. Thanks @selwin!
