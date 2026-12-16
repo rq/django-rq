@@ -16,7 +16,7 @@ from django.urls import reverse
 from django.utils.safestring import SafeString
 from rq import Queue
 from rq.job import Job
-from rq.registry import FinishedJobRegistry
+from rq.registry import FailedJobRegistry, FinishedJobRegistry
 from rq.serializers import DefaultSerializer, JSONSerializer
 from rq.suspension import is_suspended
 from rq.worker import Worker
@@ -31,7 +31,7 @@ from django_rq.templatetags.django_rq import force_escape, job_status, timestamp
 from django_rq.utils import get_displayable_connection_kwargs, get_scheduler_pid
 from django_rq.workers import get_worker, get_worker_class
 from tests.base import DjangoRQTestCase
-from tests.fixtures import DummyJob, DummyQueue, DummyWorker, access_self, say_hello
+from tests.fixtures import DummyJob, DummyQueue, DummyWorker, access_self, failing_job, say_hello
 from tests.redis_config import REDIS_CONFIG_1
 
 try:
@@ -435,6 +435,83 @@ class DecoratorTest(DjangoRQTestCase):
         result = test.delay()
         self.assertEqual(result.result_ttl, QUEUES['default']['DEFAULT_RESULT_TTL'])
         result.delete()
+
+
+@override_settings(RQ={'COMMIT_MODE': 'auto', 'DEFAULT_FAILURE_TTL': 60})
+class FailureTTLTest(DjangoRQTestCase):
+    def test_queue_default_failure_ttl(self):
+        queue = get_queue('test3')
+        enqueues = {
+            'enqueue': lambda: queue.enqueue(say_hello),
+            'enqueue_call': lambda: queue.enqueue_call(say_hello),
+            'enqueue_in': lambda: queue.enqueue_in(datetime.timedelta(minutes=1), say_hello),
+            'enqueue_many': lambda: queue.enqueue_many([Queue.prepare_data(say_hello)])[0],
+        }
+        for method, enqueue in enqueues.items():
+            with self.subTest(method=method):
+                self.assertEqual(enqueue().failure_ttl, QUEUES['test3']['DEFAULT_FAILURE_TTL'])
+
+    def test_rq_default_failure_ttl(self):
+        # The queue does not set DEFAULT_FAILURE_TTL, so the RQ setting applies.
+        self.assertIsNone(QUEUES['test'].get('DEFAULT_FAILURE_TTL'))
+        job = get_queue('test').enqueue(say_hello)
+        self.assertEqual(job.failure_ttl, 60)
+
+    @override_settings(RQ={'COMMIT_MODE': 'auto'})
+    def test_no_default_failure_ttl(self):
+        job = get_queue('test').enqueue(say_hello)
+        self.assertIsNone(job.failure_ttl)
+
+    def test_explicit_failure_ttl(self):
+        job = get_queue('test3').enqueue(say_hello, failure_ttl=10)
+        self.assertEqual(job.failure_ttl, 10)
+
+    def test_create_job_positional_failure_ttl(self):
+        job = get_queue('test3').create_job(say_hello, None, None, None, 5, 20, 10)
+        self.assertEqual((job.result_ttl, job.ttl, job.failure_ttl), (5, 20, 10))
+
+    def test_job_decorator_failure_ttl(self):
+        @job('test3')
+        def test():
+            pass
+
+        result = test.delay()
+        self.assertEqual(result.failure_ttl, QUEUES['test3']['DEFAULT_FAILURE_TTL'])
+
+    def test_job_decorator_explicit_failure_ttl(self):
+        @job('test3', failure_ttl=10)
+        def test():
+            pass
+
+        result = test.delay()
+        self.assertEqual(result.failure_ttl, 10)
+
+    def test_job_decorator_queue_object_not_in_settings(self):
+        # A plain RQ Queue does not build its jobs through DjangoRQ.create_job,
+        # so the decorator applies the RQ setting, not the one of the default queue.
+        queue = Queue('hello_world', connection=get_connection())
+
+        with patch.dict(QUEUES['default'], {'DEFAULT_FAILURE_TTL': 900}):
+
+            @job(queue)
+            def test():
+                pass
+
+        result = test.delay()
+        self.assertEqual(result.failure_ttl, 60)
+
+    def test_failed_job_expires_after_default_failure_ttl(self):
+        queue = get_queue('test3')
+        job = queue.enqueue(failing_job)
+        before = time.time()
+        get_worker('test3').work(burst=True)
+
+        registry = FailedJobRegistry(queue=queue)
+        self.assertIn(job.id, registry.get_job_ids())
+        expires_at = registry.get_expiration_time(job).timestamp()
+        ttl = QUEUES['test3']['DEFAULT_FAILURE_TTL']
+        self.assertGreaterEqual(expires_at, before + ttl - 1)
+        self.assertLessEqual(expires_at, time.time() + ttl + 1)
 
 
 @override_settings(RQ={'AUTOCOMMIT': True})
