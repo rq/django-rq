@@ -6,9 +6,11 @@ from typing import Any, cast
 
 from redis import Redis
 from rq.cron import CronJob, CronScheduler
+from rq.defaults import DEFAULT_RESULT_TTL
 from rq.utils import as_text
 
 from .connection_utils import get_connection, get_connection_group, get_connection_groups, get_connection_identity
+from .queues import get_result_ttl
 
 # `CronJob.get_job_ids()` and the job history sorted set backing it were added in RQ 2.11
 CRON_JOB_HISTORY_SUPPORTED = hasattr(CronJob, 'get_job_ids')
@@ -121,7 +123,7 @@ class DjangoCronScheduler(CronScheduler):
         interval: int | None = None,
         cron: str | None = None,
         job_timeout: int | None = None,
-        result_ttl: int = 500,
+        result_ttl: int | None = None,
         ttl: int | None = None,
         failure_ttl: int | None = None,
         meta: dict[str, Any] | None = None,
@@ -142,7 +144,7 @@ class DjangoCronScheduler(CronScheduler):
             interval: Interval in seconds (mutually exclusive with cron)
             cron: Cron expression (mutually exclusive with interval)
             job_timeout: Job timeout in seconds
-            result_ttl: How long to keep job results
+            result_ttl: How long to keep job results. Defaults to the queue's DEFAULT_RESULT_TTL, or to RQ's 500
             ttl: Job time-to-live
             failure_ttl: How long to keep failed job info
             meta: Additional job metadata
@@ -167,6 +169,12 @@ class DjangoCronScheduler(CronScheduler):
                 'registered queues. All jobs in a DjangoCronScheduler instance must use '
                 'queues with the same Redis connection.'
             )
+
+        # RQ's CronJob enqueues on a plain RQ Queue, which does not apply DEFAULT_RESULT_TTL.
+        if result_ttl is None:
+            result_ttl = get_result_ttl(queue_name)
+        if result_ttl is None:
+            result_ttl = DEFAULT_RESULT_TTL
 
         # Now call parent register method. `webhooks` and `name` are only passed along when
         # set, since CronScheduler.register() only accepts them on rq >= 2.10 and >= 2.11

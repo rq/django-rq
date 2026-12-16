@@ -3,6 +3,7 @@ from io import StringIO
 from unittest import skipIf
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.core.paginator import Paginator
@@ -63,6 +64,24 @@ class CronTest(DjangoRQTestCase):
         scheduler = DjangoCronScheduler()
         cron_job = scheduler.register(say_hello, 'default', interval=60, webhooks=[webhook])
         self.assertEqual(cron_job.job_options['webhooks'], [webhook])
+
+    @override_settings(RQ={'COMMIT_MODE': 'auto', 'DEFAULT_RESULT_TTL': 30})
+    def test_register_applies_default_result_ttl(self):
+        """A cron job gets the DEFAULT_RESULT_TTL of its queue unless result_ttl is passed."""
+        scheduler = DjangoCronScheduler()
+        cron_job = scheduler.register(say_hello, 'test3', interval=60)
+        explicit = scheduler.register(say_hello, 'test3', interval=60, result_ttl=5)
+
+        job = cron_job.enqueue(scheduler.connection)
+        self.addCleanup(job.delete)
+        self.assertEqual(job.result_ttl, settings.RQ_QUEUES['test3']['DEFAULT_RESULT_TTL'])
+        self.assertEqual(explicit.job_options['result_ttl'], 5)
+
+    @override_settings(RQ={'COMMIT_MODE': 'auto'})
+    def test_register_without_default_result_ttl(self):
+        """Without the setting, a cron job keeps RQ's result TTL of 500."""
+        cron_job = DjangoCronScheduler().register(say_hello, 'test', interval=60)
+        self.assertEqual(cron_job.job_options['result_ttl'], 500)
 
     @requires_job_history
     def test_register_with_name(self):
