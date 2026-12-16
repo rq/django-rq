@@ -208,7 +208,9 @@ RQ = {
 }
 ```
 
-With this setting, job decorator will set `result_ttl` to 5000 unless it's specified explicitly or included in the queue config.
+With this setting, jobs enqueued on a django-rq queue, jobs created with the `job` decorator and cron jobs registered with `DjangoCronScheduler.register` get a `result_ttl` of 5000 unless it's specified explicitly or included in the queue config. A job built with `Job.create` and passed to `enqueue_job` keeps its own `result_ttl`.
+
+Cron jobs that `rqcron` loads from a config file don't get this setting with RQ 3.1 and earlier, because RQ sets their `result_ttl` to 500. Pass `result_ttl` to `register` in the config file instead.
 
 ### Running workers
 
