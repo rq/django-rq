@@ -42,6 +42,7 @@ RQ_QUEUES = {
         'PASSWORD': 'some-password',
         'DEFAULT_TIMEOUT': 360,
         'DEFAULT_RESULT_TTL': 800,
+        'DEFAULT_FAILURE_TTL': 60 * 60 * 24 * 7,
         'REDIS_CLIENT_KWARGS': {    # Eventual additional Redis connection arguments
             'ssl_cert_reqs': None,
         },
@@ -209,6 +210,16 @@ RQ = {
 ```
 
 With this setting, job decorator will set `result_ttl` to 5000 unless it's specified explicitly or included in the queue config.
+
+The `DEFAULT_FAILURE_TTL` setting sets how long a failed job stays in the failed job registry, in seconds. It can be set in `RQ` or per queue in `RQ_QUEUES`, and the queue config takes precedence:
+
+```python
+RQ = {
+    'DEFAULT_FAILURE_TTL': 60 * 60 * 24 * 7,  # one week
+}
+```
+
+Jobs enqueued on a django-rq queue, jobs created with the `job` decorator and jobs registered with `rqcron` get this `failure_ttl` unless it's specified explicitly. A job built with `Job.create` and passed to `enqueue_job` keeps its own `failure_ttl`. So does a job scheduled with rq-scheduler, which has no `failure_ttl` option. Without the setting, RQ keeps failed jobs for one year.
 
 ### Running workers
 

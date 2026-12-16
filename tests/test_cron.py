@@ -3,6 +3,7 @@ from io import StringIO
 from unittest import skipIf
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.core.paginator import Paginator
@@ -63,6 +64,18 @@ class CronTest(DjangoRQTestCase):
         scheduler = DjangoCronScheduler()
         cron_job = scheduler.register(say_hello, 'default', interval=60, webhooks=[webhook])
         self.assertEqual(cron_job.job_options['webhooks'], [webhook])
+
+    @override_settings(RQ={'COMMIT_MODE': 'auto', 'DEFAULT_FAILURE_TTL': 60})
+    def test_register_applies_default_failure_ttl(self):
+        """A cron job gets the DEFAULT_FAILURE_TTL of its queue unless failure_ttl is passed."""
+        scheduler = DjangoCronScheduler()
+        cron_job = scheduler.register(say_hello, 'test3', interval=60)
+        explicit = scheduler.register(say_hello, 'test3', interval=60, failure_ttl=10)
+
+        job = cron_job.enqueue(scheduler.connection)
+        self.addCleanup(job.delete)
+        self.assertEqual(job.failure_ttl, settings.RQ_QUEUES['test3']['DEFAULT_FAILURE_TTL'])
+        self.assertEqual(explicit.job_options['failure_ttl'], 10)
 
     @requires_job_history
     def test_register_with_name(self):
