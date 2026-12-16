@@ -9,6 +9,7 @@ from rq.cron import CronJob, CronScheduler
 from rq.utils import as_text
 
 from .connection_utils import get_connection, get_connection_group, get_connection_groups, get_connection_identity
+from .queues import get_failure_ttl
 
 # `CronJob.get_job_ids()` and the job history sorted set backing it were added in RQ 2.11
 CRON_JOB_HISTORY_SUPPORTED = hasattr(CronJob, 'get_job_ids')
@@ -144,7 +145,7 @@ class DjangoCronScheduler(CronScheduler):
             job_timeout: Job timeout in seconds
             result_ttl: How long to keep job results
             ttl: Job time-to-live
-            failure_ttl: How long to keep failed job info
+            failure_ttl: How long to keep failed job info. Defaults to the queue's DEFAULT_FAILURE_TTL
             meta: Additional job metadata
             webhooks: Webhooks to attach to the job (requires rq >= 2.10)
             name: Optional name identifying this cron job (requires rq >= 2.11). Defaults to
@@ -167,6 +168,10 @@ class DjangoCronScheduler(CronScheduler):
                 'registered queues. All jobs in a DjangoCronScheduler instance must use '
                 'queues with the same Redis connection.'
             )
+
+        # RQ's CronJob enqueues on a plain RQ Queue, which does not apply DEFAULT_FAILURE_TTL.
+        if failure_ttl is None:
+            failure_ttl = get_failure_ttl(queue_name)
 
         # Now call parent register method. `webhooks` and `name` are only passed along when
         # set, since CronScheduler.register() only accepts them on rq >= 2.10 and >= 2.11

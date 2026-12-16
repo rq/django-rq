@@ -117,6 +117,24 @@ class DjangoRQ(Queue):
         thread_queue.add(self, django_rq_method, args, kwargs)
         return None
 
+    def create_job(
+        self,
+        func,
+        args=None,
+        kwargs=None,
+        timeout=None,
+        result_ttl=None,
+        ttl=None,
+        failure_ttl=None,
+        *extra_args,
+        **options,
+    ):
+        # RQ passes failure_ttl=None when the caller gives none.
+        # The parameters mirror RQ's order, so failure_ttl may also arrive positionally.
+        if failure_ttl is None:
+            failure_ttl = get_failure_ttl(self.name)
+        return super().create_job(func, args, kwargs, timeout, result_ttl, ttl, failure_ttl, *extra_args, **options)
+
     def enqueue_call(self, *args, **kwargs):
         # Only inject the DEFAULT_RESULT_TTL default here. RQ's enqueue_call
         # creates the job and hands it to enqueue_job, where deferral happens.
@@ -248,6 +266,17 @@ def get_result_ttl(name: str = 'default') -> int | None:
 
     RQ = getattr(settings, 'RQ', {})
     return QUEUES[name].get('DEFAULT_RESULT_TTL', RQ.get('DEFAULT_RESULT_TTL'))
+
+
+def get_failure_ttl(name: str = 'default') -> int | None:
+    """
+    Returns the failure ttl from RQ_QUEUES if found, otherwise from RQ.
+    Returns None when neither sets it, so RQ applies its own default.
+    """
+    from .settings import QUEUES
+
+    RQ = getattr(settings, 'RQ', {})
+    return QUEUES.get(name, {}).get('DEFAULT_FAILURE_TTL', RQ.get('DEFAULT_FAILURE_TTL'))
 
 
 """

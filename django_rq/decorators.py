@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, ParamSpec, Protocol, TypeVar, overload
 from django.conf import settings
 from rq.decorators import job as _rq_job
 
-from .queues import get_queue, get_result_ttl
+from .queues import get_failure_ttl, get_queue, get_result_ttl
 
 if TYPE_CHECKING:
     from redis import Redis
@@ -48,6 +48,7 @@ def job(
     default queue.
 
     If ``result_ttl`` is not passed, It set the default ttl to the queue `DEFAULT_RESULT_TTL`.
+    If ``failure_ttl`` is not passed, it is set to `DEFAULT_FAILURE_TTL` of the queue, or of ``RQ``.
     """
     if callable(func_or_queue):
         func = func_or_queue
@@ -72,6 +73,9 @@ def job(
             connection = queue.connection
 
     kwargs['result_ttl'] = kwargs.get('result_ttl', get_result_ttl(queue_name))
+    if kwargs.get('failure_ttl') is None:
+        # Use the queue's own name: a queue that is not in RQ_QUEUES gets the RQ setting.
+        kwargs['failure_ttl'] = get_failure_ttl(queue if isinstance(queue, str) else queue.name)
     kwargs['connection'] = connection
     decorator = _rq_job(queue, *args, **kwargs)
     if func:
