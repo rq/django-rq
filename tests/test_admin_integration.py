@@ -163,3 +163,29 @@ class UnauthenticatedAdminURLTest(DjangoRQTestCase):
         # Test 3: Invalid token should fail
         response = self.client.get(reverse('admin:django_rq_home_json'), HTTP_AUTHORIZATION='Bearer wrong_token')
         self.assertEqual(response.status_code, 401)
+
+    def test_non_ascii_url_token_without_api_token(self):
+        """A non-ASCII URL token is rejected when RQ_API_TOKEN is not configured"""
+        response = self.client.get(reverse('admin:django_rq_home_json', args=['é']))
+        self.assertEqual(response.status_code, 401)
+
+    @override_settings(RQ_API_TOKEN='12345abcde')
+    def test_non_ascii_url_token(self):
+        """A wrong non-ASCII URL token is rejected"""
+        response = self.client.get(reverse('admin:django_rq_home_json', args=['é']))
+        self.assertEqual(response.status_code, 401)
+
+    @override_settings(RQ_API_TOKEN='12345abcde')
+    def test_non_ascii_bearer_token(self):
+        """A wrong non-ASCII bearer token is rejected"""
+        response = self.client.get(reverse('admin:django_rq_home_json'), HTTP_AUTHORIZATION='Bearer é')
+        self.assertEqual(response.status_code, 401)
+
+    @override_settings(RQ_API_TOKEN='tokén')
+    def test_non_ascii_api_token(self):
+        """A non-ASCII RQ_API_TOKEN accepts the matching URL token and rejects others"""
+        response = self.client.get(reverse('admin:django_rq_home_json', args=['tokén']))
+        self.assertEqual(response.status_code, 200)
+
+        response = self.client.get(reverse('admin:django_rq_home_json', args=['token']))
+        self.assertEqual(response.status_code, 401)
