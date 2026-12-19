@@ -323,6 +323,17 @@ class QueuesTest(DjangoRQTestCase):
         self.assertEqual(queue.name, 'test_serializer')
         self.assertEqual(queue.serializer, rq.serializers.JSONSerializer)
 
+    @override_settings(RQ={'COMMIT_MODE': 'auto', 'DEFAULT_FAILURE_TTL': 60})
+    def test_default_failure_ttl(self):
+        """Every enqueue method applies DEFAULT_FAILURE_TTL from RQ_QUEUES, then from RQ."""
+        queue, delay = get_queue('test3'), datetime.timedelta(minutes=1)
+        self.assertEqual(queue.enqueue(say_hello).failure_ttl, 900)
+        self.assertEqual(queue.enqueue_in(delay, say_hello).failure_ttl, 900)
+        self.assertEqual(queue.enqueue_many([Queue.prepare_data(say_hello)])[0].failure_ttl, 900)
+        self.assertEqual(queue.enqueue(say_hello, failure_ttl=10).failure_ttl, 10)
+        self.assertEqual(queue.create_job(say_hello, None, None, None, None, None, 10).failure_ttl, 10)
+        self.assertEqual(get_queue('test').enqueue(say_hello).failure_ttl, 60)
+
 
 @override_settings(RQ={'AUTOCOMMIT': True})
 class DecoratorTest(DjangoRQTestCase):
@@ -435,6 +446,19 @@ class DecoratorTest(DjangoRQTestCase):
         result = test.delay()
         self.assertEqual(result.result_ttl, QUEUES['default']['DEFAULT_RESULT_TTL'])
         result.delete()
+
+    @override_settings(RQ={'COMMIT_MODE': 'auto', 'DEFAULT_FAILURE_TTL': 60})
+    def test_job_decorator_failure_ttl(self):
+        """The decorator applies DEFAULT_FAILURE_TTL of the job's own queue, also for a plain RQ Queue."""
+
+        def test():
+            pass
+
+        plain_queue = Queue('hello_world', connection=get_connection())
+        with patch.dict(QUEUES['default'], {'DEFAULT_FAILURE_TTL': 30}):
+            cases = (('test3', {}, 900), ('test3', {'failure_ttl': 10}, 10), (plain_queue, {}, 60))
+            for queue, kwargs, expected in cases:
+                self.assertEqual(job(queue, **kwargs)(test).delay().failure_ttl, expected)
 
 
 @override_settings(RQ={'AUTOCOMMIT': True})

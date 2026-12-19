@@ -126,6 +126,7 @@ RQ_QUEUES = {
         'PORT': REDIS_CONFIG_2.port,
         'DB': REDIS_CONFIG_2.db,
         'DEFAULT_RESULT_TTL': 800,
+        'DEFAULT_FAILURE_TTL': 900,
     },
     'async': {
         'HOST': REDIS_CONFIG_2.host,
