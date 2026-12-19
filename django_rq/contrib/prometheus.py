@@ -48,12 +48,12 @@ try:
                             rq_working_seconds_total.add_metric([name, label_queues], worker.total_working_time)
 
                     queue = get_queue(queue_name, connection=connection)
-                    rq_jobs.add_metric([queue_name, JobStatus.QUEUED], queue.count)
-                    rq_jobs.add_metric([queue_name, JobStatus.STARTED], queue.started_job_registry.count)
-                    rq_jobs.add_metric([queue_name, JobStatus.FINISHED], queue.finished_job_registry.count)
-                    rq_jobs.add_metric([queue_name, JobStatus.FAILED], queue.failed_job_registry.count)
-                    rq_jobs.add_metric([queue_name, JobStatus.DEFERRED], queue.deferred_job_registry.count)
-                    rq_jobs.add_metric([queue_name, JobStatus.SCHEDULED], queue.scheduled_job_registry.count)
+                    rq_jobs.add_metric([queue_name, JobStatus.QUEUED.value], queue.count)
+                    rq_jobs.add_metric([queue_name, JobStatus.STARTED.value], queue.started_job_registry.count)
+                    rq_jobs.add_metric([queue_name, JobStatus.FINISHED.value], queue.finished_job_registry.count)
+                    rq_jobs.add_metric([queue_name, JobStatus.FAILED.value], queue.failed_job_registry.count)
+                    rq_jobs.add_metric([queue_name, JobStatus.DEFERRED.value], queue.deferred_job_registry.count)
+                    rq_jobs.add_metric([queue_name, JobStatus.SCHEDULED.value], queue.scheduled_job_registry.count)
 
                 yield rq_workers
                 yield rq_job_successful_total
