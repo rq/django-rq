@@ -19,8 +19,16 @@ except ImportError:
 registry = None
 
 
-def is_authorized(request: HttpRequest) -> bool:
+def is_valid_api_token(token: str | None) -> bool:
     api_token = django_rq_settings.get_api_token()
+    if not api_token or not token:
+        return False
+    # compare_digest() raises TypeError for non-ASCII strings, so compare bytes. "surrogatepass"
+    # keeps encode() from failing on a setting read from an undecodable environment variable.
+    return compare_digest(token.encode('utf-8', 'surrogatepass'), api_token.encode('utf-8', 'surrogatepass'))
+
+
+def is_authorized(request: HttpRequest) -> bool:
     auth_header = request.headers.get("Authorization", "")
     token = None
 
@@ -28,7 +36,7 @@ def is_authorized(request: HttpRequest) -> bool:
         token = auth_header.removeprefix("Bearer ").strip()
 
     is_staff = getattr(request.user, 'is_staff', False)
-    return bool(is_staff or (api_token and token and compare_digest(api_token, token)))
+    return bool(is_staff or is_valid_api_token(token))
 
 
 @never_cache
@@ -87,8 +95,7 @@ def stats(request: HttpRequest) -> HttpResponse:
 @never_cache
 def stats_json(request: HttpRequest, token: str | None = None) -> JsonResponse:
     if not is_authorized(request):
-        api_token = django_rq_settings.get_api_token()
-        if token and compare_digest(token, api_token):
+        if is_valid_api_token(token):
             return JsonResponse(get_statistics())
         else:
             return JsonResponse(
