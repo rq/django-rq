@@ -285,11 +285,28 @@ python manage.py rqcron cron_config.py
 
 For more options, visit [RQ's CronScheduler documentation](https://python-rq.org/docs/cron/).
 
-### Support for django-redis and django-redis-cache
+### Support for Django's Redis cache, django-redis and django-redis-cache
 
-If you have [django-redis](https://django-redis.readthedocs.org/) or [django-redis-cache](https://github.com/sebleier/django-redis-cache/) installed, you can instruct django_rq to use the same connection information from your Redis cache. This has two advantages: it's DRY and it takes advantage of any optimization that may be going on in your cache setup (like using connection pooling or [Hiredis](https://github.com/redis/hiredis)).
+If you use Django's [built-in Redis cache backend](https://docs.djangoproject.com/en/stable/topics/cache/#redis), or have [django-redis](https://django-redis.readthedocs.org/) or [django-redis-cache](https://github.com/sebleier/django-redis-cache/) installed, you can instruct django_rq to use the same connection information from your Redis cache. This has two advantages: it's DRY and it takes advantage of any optimization that may be going on in your cache setup (like using connection pooling or [Hiredis](https://github.com/redis/hiredis)).
 
-To configure it, use a dict with the key `USE_REDIS_CACHE` pointing to the name of the desired cache in your `RQ_QUEUES` dict. It goes without saying that the chosen cache must exist and use the Redis backend. See your respective Redis cache package docs for configuration instructions. It's also important to point out that since the django-redis-cache `ShardedClient` splits the cache over multiple Redis connections, it does not work.
+To configure it, use a dict with the key `USE_REDIS_CACHE` pointing to the name of the desired cache in your `RQ_QUEUES` dict. It goes without saying that the chosen cache must exist and use the Redis backend. See the Django docs or your respective Redis cache package docs for configuration instructions. It's also important to point out that since the django-redis-cache `ShardedClient` splits the cache over multiple Redis connections, it does not work.
+
+Here is an example settings fragment for Django's built-in Redis cache backend. If `LOCATION` lists several servers, django_rq uses the first one (the primary):
+
+```python
+CACHES = {
+    'redis-cache': {
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': 'redis://localhost:6379/1',
+    },
+}
+
+RQ_QUEUES = {
+    'high': {
+        'USE_REDIS_CACHE': 'redis-cache',
+    },
+}
+```
 
 Here is an example settings fragment for `django-redis`:
 

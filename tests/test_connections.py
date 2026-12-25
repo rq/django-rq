@@ -3,6 +3,7 @@ from unittest import mock, skipIf
 from unittest.mock import MagicMock, patch
 
 from django.conf import settings
+from django.core.cache import caches
 from django.test import SimpleTestCase, override_settings
 from redis import Redis
 from redis.connection import Connection, ConnectionPool
@@ -338,3 +339,52 @@ class RedisCacheTest(DjangoRQTestCase):
         self.assert_connection_kwargs(
             queue.connection, {'host': cacheHost, 'port': int(cachePort), 'db': int(cacheDBNum), 'password': None}
         )
+
+
+@override_settings(
+    CACHES={
+        'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'},
+        'native': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': f'redis://{REDIS_CONFIG_1.host}:{REDIS_CONFIG_1.port}/{REDIS_CONFIG_1.db}',
+        },
+        'native-replicated': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': ['redis://primary:6379/1', 'redis://replica:6380/1'],
+        },
+    },
+    RQ_QUEUES={
+        'native': {'USE_REDIS_CACHE': 'native'},
+        'native-replicated': {'USE_REDIS_CACHE': 'native-replicated'},
+    },
+    RQ={'AUTOCOMMIT': True},
+)
+class NativeRedisCacheTest(DjangoRQTestCase):
+    """USE_REDIS_CACHE with Django's built-in Redis cache backend."""
+
+    def assert_queue_uses_cache_connection(self):
+        queue = get_queue('native')
+        self.addCleanup(queue.delete)
+        job = queue.enqueue(access_self)
+        self.assertEqual(queue.job_ids, [job.id])
+        self.assert_connection_kwargs(
+            queue.connection,
+            {'HOST': REDIS_CONFIG_1.host, 'PORT': REDIS_CONFIG_1.port, 'DB': REDIS_CONFIG_1.db},
+        )
+        # The queue shares the cache's connection pool instead of opening its own
+        cache_client = caches['native']._cache.get_client(write=True)
+        self.assertIs(queue.connection.connection_pool, cache_client.connection_pool)
+
+    @skipIf(settings.REDIS_CACHE_TYPE != 'django-redis', 'django-redis not installed')
+    def test_get_queue_with_django_redis_installed(self):
+        self.assert_queue_uses_cache_connection()
+
+    def test_get_queue_without_django_redis_installed(self):
+        # A None entry in sys.modules makes `import django_redis` raise ImportError
+        with patch.dict(sys.modules, {'django_redis': None}):
+            self.assert_queue_uses_cache_connection()
+
+    def test_replicated_cache_uses_primary(self):
+        # The cache picks a random replica for reads, RQ must always get the primary
+        identity = get_connection_identity(get_connection('native-replicated'))
+        self.assertEqual(identity.address, TCPAddress('primary', 6379))

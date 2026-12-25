@@ -66,6 +66,15 @@ def get_redis_connection(config: dict[str, Any], use_strict_redis: bool = False)
         return redis_cls.from_url(config['URL'], **{**url_kwargs, **client_kwargs})
 
     if 'USE_REDIS_CACHE' in config.keys():
+        from django.core.cache import caches
+        from django.core.cache.backends.redis import RedisCache
+
+        cache = caches[config['USE_REDIS_CACHE']]
+        # Check for Django's native backend first, django-redis raises NotImplementedError for it
+        if isinstance(cache, RedisCache):
+            # RQ writes to Redis, so ask for the primary when the cache also has replicas
+            return cache._cache.get_client(write=True)
+
         try:
             # Assume that we're using django-redis
             from django_redis import get_redis_connection as get_redis
@@ -74,9 +83,6 @@ def get_redis_connection(config: dict[str, Any], use_strict_redis: bool = False)
         except ImportError:
             pass
 
-        from django.core.cache import caches
-
-        cache = caches[config['USE_REDIS_CACHE']]
         # We're using django-redis-cache
         try:
             return cache._client  # type: ignore[attr-defined]
