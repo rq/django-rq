@@ -105,6 +105,16 @@ class ViewTest(DjangoRQTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'DeserializationError')
 
+    def test_job_details_does_not_call_arguments(self):
+        """Callables passed as job arguments are displayed, not called"""
+        queue = get_queue('default')
+        job = queue.enqueue(access_self, args=[say_hello], kwargs={'callback': say_hello})
+        connection_index = get_connection_index('default')
+
+        response = self.client.get(reverse('admin:django_rq_job_detail', args=[connection_index, 'default', job.id]))
+        self.assertContains(response, '&lt;function say_hello at', count=2)
+        self.assertNotContains(response, 'Hello, World!')
+
     def test_job_details_with_webhooks(self):
         """Job webhooks are displayed on the job detail page (and hidden when absent)"""
         from rq.webhook import Webhook

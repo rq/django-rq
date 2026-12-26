@@ -117,7 +117,7 @@
                             {% if data_is_valid %}
                                 {% if job.args %}
                                     <ul>
-                                        {% for arg in job.args %}
+                                        {% for arg in job.args|stringify %}
                                             <li>{{ arg|force_escape }}</li>
                                         {% endfor %}
                                     </ul>
