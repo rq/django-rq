@@ -21,7 +21,7 @@ from django_rq.connection_utils import get_connection_groups
 from django_rq.workers import get_worker
 
 from .base import DjangoRQTestCase
-from .fixtures import access_self, failing_job, say_hello
+from .fixtures import DummyJob, access_self, failing_job, say_hello
 from .redis_config import REDIS_CONFIG_1
 from .utils import get_connection_index
 
@@ -104,6 +104,31 @@ class ViewTest(DjangoRQTestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'DeserializationError')
+
+    @override_settings(RQ={'AUTOCOMMIT': True, 'JOB_CLASS': 'tests.fixtures.DummyJob'})
+    def test_job_details_use_configured_job_class(self):
+        queue = get_queue('default')
+        parent = queue.enqueue(say_hello)
+        job = queue.enqueue(say_hello, depends_on=parent)
+        queue.enqueue(say_hello, depends_on=job)
+
+        url = reverse('admin:django_rq_job_detail', args=[get_connection_index('default'), queue.name, job.id])
+        response = self.client.get(url)
+
+        self.assertIsInstance(response.context['job'], DummyJob)
+        self.assertIsInstance(response.context['dependencies'][0][1], DummyJob)
+        self.assertIsInstance(response.context['dependents'][0][1], DummyJob)
+
+    @override_settings(RQ={'AUTOCOMMIT': True, 'JOB_CLASS': 'tests.fixtures.DummyJob'})
+    def test_finished_jobs_use_configured_job_class(self):
+        queue = get_queue('default')
+        job = queue.enqueue(access_self)
+        FinishedJobRegistry(queue.name, queue.connection).add(job, 60)
+
+        url = reverse('admin:django_rq_finished_jobs', args=[get_connection_index('default'), queue.name])
+        response = self.client.get(url)
+
+        self.assertIsInstance(response.context['jobs'][0], DummyJob)
 
     def test_job_details_with_webhooks(self):
         """Job webhooks are displayed on the job detail page (and hidden when absent)"""

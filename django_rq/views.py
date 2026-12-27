@@ -474,7 +474,7 @@ def deferred_jobs(request: HttpRequest, connection_index: int, queue_name: str) 
         job_ids = registry.get_job_ids(offset, offset + DEFAULT_ITEMS_PER_PAGE - 1, desc=sort_direction == 'descending')
         for job_id in job_ids:
             try:
-                jobs.append(Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer))
+                jobs.append(queue.job_class.fetch(job_id, connection=queue.connection, serializer=queue.serializer))
             except NoSuchJobError:
                 pass
 
@@ -525,7 +525,7 @@ def job_detail(request: HttpRequest, connection_index: int, queue_name: str, job
     queue = _get_queue(connection_index, queue_name)
 
     try:
-        job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
+        job = queue.job_class.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
     except NoSuchJobError:
         raise Http404(f"Couldn't find job with this ID: {job_id}")
 
@@ -553,7 +553,7 @@ def job_detail(request: HttpRequest, connection_index: int, queue_name: str, job
     # )
     for dependency_id in job._dependency_ids:
         try:
-            dependency = Job.fetch(dependency_id, connection=queue.connection, serializer=queue.serializer)
+            dependency = queue.job_class.fetch(dependency_id, connection=queue.connection, serializer=queue.serializer)
         except NoSuchJobError:
             dependency = None
         dependencies.append((dependency_id, dependency))
@@ -561,7 +561,7 @@ def job_detail(request: HttpRequest, connection_index: int, queue_name: str, job
     dependents = []
     for dependent_id in job.dependent_ids:
         try:
-            dependent = Job.fetch(dependent_id, connection=queue.connection, serializer=queue.serializer)
+            dependent = queue.job_class.fetch(dependent_id, connection=queue.connection, serializer=queue.serializer)
         except NoSuchJobError:
             dependent = None
         dependents.append((dependent_id, dependent))
@@ -591,7 +591,7 @@ def result_detail(
     queue = _get_queue(connection_index, queue_name)
 
     try:
-        job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
+        job = queue.job_class.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
     except NoSuchJobError:
         raise Http404(f"Couldn't find job with this ID: {job_id}")
 
@@ -613,7 +613,7 @@ def result_detail(
 @staff_member_required
 def delete_job(request: HttpRequest, connection_index: int, queue_name: str, job_id: str) -> HttpResponse:
     queue = _get_queue(connection_index, queue_name)
-    job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
+    job = queue.job_class.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
 
     if request.method == 'POST':
         job_list = _JOB_LIST_BY_STATUS.get(job.get_status(), 'jobs')
@@ -636,7 +636,7 @@ def delete_job(request: HttpRequest, connection_index: int, queue_name: str, job
 @staff_member_required
 def requeue_job_view(request: HttpRequest, connection_index: int, queue_name: str, job_id: str) -> HttpResponse:
     queue = _get_queue(connection_index, queue_name)
-    job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
+    job = queue.job_class.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
 
     if request.method == 'POST':
         requeue_job(job_id, connection=queue.connection, serializer=queue.serializer)
@@ -719,7 +719,7 @@ def delete_failed_jobs(request: HttpRequest, connection_index: int, queue_name: 
         # See clear_queue: the typed queue name is the confirmation, enforced server side.
         if request.POST.get('queue_name', '').strip() == queue.name:
             job_ids = registry.get_job_ids()
-            jobs = Job.fetch_many(job_ids, connection=queue.connection)
+            jobs = queue.job_class.fetch_many(job_ids, connection=queue.connection, serializer=queue.serializer)
             count = 0
             for job in jobs:
                 if job:
@@ -758,7 +758,7 @@ def confirm_action(request: HttpRequest, connection_index: int, queue_name: str)
             jobs: list[Any] = []
             for job_id in job_ids:
                 try:
-                    jobs.append(Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer))
+                    jobs.append(queue.job_class.fetch(job_id, connection=queue.connection, serializer=queue.serializer))
                     actionable_job_ids.append(job_id)
                 except NoSuchJobError:
                     jobs.append({'id': job_id, 'missing': True})
@@ -791,7 +791,7 @@ def actions(request: HttpRequest, connection_index: int, queue_name: str) -> Htt
 
             if request.POST['action'] == 'delete':
                 for job_id in job_ids:
-                    job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
+                    job = queue.job_class.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
                     # Remove job id from queue and delete the actual job
                     queue.connection.lrem(queue.key, 0, job.id)
                     job.delete()
@@ -801,7 +801,7 @@ def actions(request: HttpRequest, connection_index: int, queue_name: str) -> Htt
                 rejected = 0
                 for job_id in job_ids:
                     try:
-                        job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
+                        job = queue.job_class.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
                     except NoSuchJobError:
                         continue
                     try:
@@ -834,7 +834,7 @@ def actions(request: HttpRequest, connection_index: int, queue_name: str) -> Htt
 def enqueue_job(request: HttpRequest, connection_index: int, queue_name: str, job_id: str) -> HttpResponse:
     """Enqueue deferred jobs"""
     queue = _get_queue(connection_index, queue_name)
-    job = Job.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
+    job = queue.job_class.fetch(job_id, connection=queue.connection, serializer=queue.serializer)
 
     if request.method == 'POST':
         try:
