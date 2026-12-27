@@ -449,7 +449,14 @@ RQ = {
 }
 ```
 
-Custom job class should inherit from `rq.job.Job`. It will be used for all jobs if configured.
+Custom job classes should inherit from `rq.job.Job`. The configured class is the default for all jobs.
+
+With the optional `rq-scheduler` package, `django_rq.get_scheduler()` uses the queue's job class by default.
+Pass a class or its import path to override it for one scheduler. This leaves an existing queue unchanged.
+
+```python
+scheduler = django_rq.get_scheduler('default', job_class='module.path.CustomJobClass')
+```
 
 Custom worker class should inherit from `rq.worker.Worker`. It will be used for running all workers unless overridden by `rqworker` management command `worker-class` option.
 

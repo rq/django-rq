@@ -283,10 +283,12 @@ try:
         queue: Queue | None = None,
         interval: int = 60,
         connection: Redis | None = None,
+        job_class: str | type[Job] | None = None,
     ) -> DjangoScheduler:
         """
         Returns an RQ Scheduler instance using parameters defined in
-        ``RQ_QUEUES``
+        ``RQ_QUEUES``. By default the scheduler uses the queue's job class.
+        Pass a class or its import path to override it for this scheduler.
         """
         RQ = getattr(settings, 'RQ', {})
         scheduler_class = RQ.get('SCHEDULER_CLASS', DjangoScheduler)
@@ -298,10 +300,15 @@ try:
             connection = get_connection(name)
 
         if queue is None:
-            queue = get_queue(name, connection=connection)
+            queue = get_queue(name, connection=connection, job_class=job_class)
+            job_class = queue.job_class
+        elif job_class is None:
+            job_class = queue.job_class
+        else:
+            job_class = get_job_class(job_class)
 
         return scheduler_class(
-            queue_name=name, interval=interval, queue=queue, job_class=queue.job_class, connection=connection
+            queue_name=name, interval=interval, queue=queue, job_class=job_class, connection=connection
         )
 
 except ImportError:
