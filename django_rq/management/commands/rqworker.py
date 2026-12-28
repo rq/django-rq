@@ -110,7 +110,7 @@ class Command(BaseCommand):
             # Close any opened DB connection before any fork
             reset_db_connections()
 
-            with print_sql_queries(sys.stderr) if options['print_sql'] else nullcontext():
+            with print_sql_queries(self.stderr) if options['print_sql'] else nullcontext():
                 w.work(
                     burst=options.get('burst', False),
                     with_scheduler=options.get('with_scheduler', False),

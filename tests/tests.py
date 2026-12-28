@@ -34,7 +34,7 @@ from django_rq.templatetags.django_rq import force_escape, job_status, timestamp
 from django_rq.utils import get_displayable_connection_kwargs, get_scheduler_pid
 from django_rq.workers import get_worker, get_worker_class
 from tests.base import DjangoRQTestCase
-from tests.fixtures import DummyJob, DummyQueue, DummyWorker, access_self, run_sql_query, say_hello
+from tests.fixtures import DummyJob, DummyQueue, DummyWorker, access_self, run_sql_query, run_sql_query_in_thread, say_hello
 from tests.redis_config import REDIS_CONFIG_1
 
 try:
@@ -507,8 +507,8 @@ class WorkersTest(DjangoRQTestCase):
 
     def run_rqworker_and_capture_stderr(self, **options):
         # Work horses write to the file descriptor they inherit, so use a real file
-        with tempfile.TemporaryFile('w+') as stderr, patch('sys.stderr', stderr):
-            call_command('rqworker', burst=True, **options)
+        with tempfile.TemporaryFile('w+') as stderr:
+            call_command('rqworker', burst=True, stderr=stderr, **options)
             stderr.seek(0)
             return stderr.read()
 
@@ -519,6 +519,20 @@ class WorkersTest(DjangoRQTestCase):
                 output = self.run_rqworker_and_capture_stderr(worker_class=worker_class, print_sql=True)
                 self.assertTrue(job.is_finished)
                 self.assertEqual(output.count("SELECT 'printed by --print-sql'"), 1)
+
+    def test_print_sql_in_job_thread(self):
+        job = get_queue().enqueue(run_sql_query_in_thread)
+        output = self.run_rqworker_and_capture_stderr(print_sql=True)
+        self.assertTrue(job.is_finished)
+        self.assertEqual(output.count("SELECT 'printed by --print-sql'"), 1)
+
+    def test_print_sql_with_disabled_logger(self):
+        logger = logging.getLogger('django.db.backends')
+        get_queue().enqueue(run_sql_query)
+        with patch.object(logger, 'disabled', True):
+            output = self.run_rqworker_and_capture_stderr(print_sql=True)
+            self.assertTrue(logger.disabled)
+        self.assertEqual(output.count("SELECT 'printed by --print-sql'"), 1)
 
     def test_print_sql_is_off_by_default(self):
         job = get_queue().enqueue(run_sql_query)

@@ -1,3 +1,5 @@
+from threading import Thread
+
 from django.db import connection
 from rq import get_current_job
 from rq.job import Job
@@ -46,3 +48,15 @@ def say_hello(name='World'):
 def run_sql_query():
     with connection.cursor() as cursor:
         cursor.execute("SELECT 'printed by --print-sql'")
+
+
+def run_sql_query_in_thread():
+    def run():
+        try:
+            run_sql_query()
+        finally:
+            connection.close()
+
+    thread = Thread(target=run)
+    thread.start()
+    thread.join()

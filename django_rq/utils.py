@@ -2,11 +2,14 @@ import logging
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
+from io import TextIOBase
 from typing import Any, TextIO
 
 from django.core.exceptions import ImproperlyConfigured
 from django.core.paginator import Paginator
 from django.db import connections
+from django.db.backends.base.base import BaseDatabaseWrapper
+from django.db.backends.signals import connection_created
 from django.http import HttpRequest
 from redis import Redis
 from redis.exceptions import RedisError
@@ -389,7 +392,7 @@ def reset_db_connections() -> None:
 
 
 @contextmanager
-def print_sql_queries(stream: TextIO) -> Iterator[None]:
+def print_sql_queries(stream: TextIO | TextIOBase) -> Iterator[None]:
     """
     Write the SQL queries that Django executes to `stream`, even if `DEBUG` is off.
     Also applies to work horses that are forked inside this context.
@@ -400,16 +403,27 @@ def print_sql_queries(stream: TextIO) -> Iterator[None]:
     handler.setFormatter(logging.Formatter('%(message)s'))
 
     previous_level = logger.level
-    previous_cursors = [(c, c.force_debug_cursor) for c in connections.all()]
+    previous_disabled = logger.disabled
+    previous_cursors: list[tuple[BaseDatabaseWrapper, bool]] = []
+
+    def enable_debug_cursor(connection, **kwargs):
+        previous_cursors.append((connection, connection.force_debug_cursor))
+        connection.force_debug_cursor = True
 
     logger.addHandler(handler)
     logger.setLevel(logging.DEBUG)
-    for c, _ in previous_cursors:
-        c.force_debug_cursor = True
+    logger.disabled = False
+    for c in connections.all():
+        enable_debug_cursor(c)
+    # Threads started by a job have their own connections
+    connection_created.connect(enable_debug_cursor, weak=False)
     try:
         yield
     finally:
-        for c, force_debug_cursor in previous_cursors:
+        connection_created.disconnect(enable_debug_cursor)
+        # Reversed, because a connection is added again if it reconnects
+        for c, force_debug_cursor in reversed(previous_cursors):
             c.force_debug_cursor = force_debug_cursor
+        logger.disabled = previous_disabled
         logger.setLevel(previous_level)
         logger.removeHandler(handler)
