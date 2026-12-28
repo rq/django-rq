@@ -1,11 +1,12 @@
 import os
 import sys
+from contextlib import nullcontext
 
 from django.core.management.base import BaseCommand
 from redis.exceptions import ConnectionError
 from rq.logutils import setup_loghandlers
 
-from ...utils import reset_db_connections
+from ...utils import print_sql_queries, reset_db_connections
 from ...workers import get_worker
 
 
@@ -69,6 +70,13 @@ class Command(BaseCommand):
             dest='serializer',
             help='Specify a custom Serializer.',
         )
+        parser.add_argument(
+            '--print-sql',
+            action='store_true',
+            dest='print_sql',
+            default=False,
+            help='Print the SQL queries executed by jobs, for debugging',
+        )
         parser.add_argument('args', nargs='*', type=str, help='The queues to work on, separated by space')
 
     def handle(self, *args, **options):
@@ -102,13 +110,14 @@ class Command(BaseCommand):
             # Close any opened DB connection before any fork
             reset_db_connections()
 
-            w.work(
-                burst=options.get('burst', False),
-                with_scheduler=options.get('with_scheduler', False),
-                logging_level=level,
-                max_jobs=options['max_jobs'],
-                max_idle_time=options['max_idle_time'],
-            )
+            with print_sql_queries(sys.stderr) if options['print_sql'] else nullcontext():
+                w.work(
+                    burst=options.get('burst', False),
+                    with_scheduler=options.get('with_scheduler', False),
+                    logging_level=level,
+                    max_jobs=options['max_jobs'],
+                    max_idle_time=options['max_idle_time'],
+                )
         except ConnectionError as e:
             self.stderr.write(str(e))
             sys.exit(1)

@@ -1,3 +1,4 @@
+from django.db import connection
 from rq import get_current_job
 from rq.job import Job
 from rq.worker import Worker
@@ -40,3 +41,8 @@ def failing_job():
 def say_hello(name='World'):
     """Simple test function for cron job testing."""
     return f"Hello, {name}!"
+
+
+def run_sql_query():
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 'printed by --print-sql'")

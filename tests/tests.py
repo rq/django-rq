@@ -1,6 +1,8 @@
 import datetime
+import logging
 import os
 import sys
+import tempfile
 import time
 from typing import Any, cast
 from unittest import mock, skipIf
@@ -11,6 +13,7 @@ import rq
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
+from django.db import connection
 from django.test import override_settings
 from django.urls import reverse
 from django.utils.safestring import SafeString
@@ -31,7 +34,7 @@ from django_rq.templatetags.django_rq import force_escape, job_status, timestamp
 from django_rq.utils import get_displayable_connection_kwargs, get_scheduler_pid
 from django_rq.workers import get_worker, get_worker_class
 from tests.base import DjangoRQTestCase
-from tests.fixtures import DummyJob, DummyQueue, DummyWorker, access_self, say_hello
+from tests.fixtures import DummyJob, DummyQueue, DummyWorker, access_self, run_sql_query, say_hello
 from tests.redis_config import REDIS_CONFIG_1
 
 try:
@@ -501,6 +504,33 @@ class WorkersTest(DjangoRQTestCase):
             setup_loghandlers_mock.reset_mock()
             call_command('rqworker', verbosity=verbosity, burst=True)
             setup_loghandlers_mock.assert_called_once_with(expected_level[verbosity])
+
+    def run_rqworker_and_capture_stderr(self, **options):
+        # Work horses write to the file descriptor they inherit, so use a real file
+        with tempfile.TemporaryFile('w+') as stderr, patch('sys.stderr', stderr):
+            call_command('rqworker', burst=True, **options)
+            stderr.seek(0)
+            return stderr.read()
+
+    def test_print_sql(self):
+        for worker_class in ['rq.worker.Worker', 'rq.worker.SimpleWorker']:
+            with self.subTest(worker_class=worker_class):
+                job = get_queue().enqueue(run_sql_query)
+                output = self.run_rqworker_and_capture_stderr(worker_class=worker_class, print_sql=True)
+                self.assertTrue(job.is_finished)
+                self.assertEqual(output.count("SELECT 'printed by --print-sql'"), 1)
+
+    def test_print_sql_is_off_by_default(self):
+        job = get_queue().enqueue(run_sql_query)
+        output = self.run_rqworker_and_capture_stderr()
+        self.assertTrue(job.is_finished)
+        self.assertNotIn("SELECT 'printed by --print-sql'", output)
+
+    def test_print_sql_restores_logging(self):
+        logger = logging.getLogger('django.db.backends')
+        before = (logger.level, list(logger.handlers), connection.force_debug_cursor)
+        self.run_rqworker_and_capture_stderr(print_sql=True)
+        self.assertEqual((logger.level, logger.handlers, connection.force_debug_cursor), before)
 
 
 @skipIf(RQ_SCHEDULER_INSTALLED is False, 'RQ Scheduler not installed')

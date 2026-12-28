@@ -224,6 +224,14 @@ If you want to run `rqworker` in burst mode, you can pass in the `--burst` flag:
 python manage.py rqworker high default low --burst
 ```
 
+To print the SQL queries that your jobs execute, pass in the `--print-sql` flag. The queries include their parameters, so only use this for debugging:
+
+```bash
+python manage.py rqworker high default low --print-sql
+```
+
+This has no effect with `SpawnWorker`, which runs each job in a new process.
+
 If you need to use custom worker, job or queue classes, it is best to use global settings (see [Custom queue classes](#custom-queue-classes) and [Custom job and worker classes](#custom-job-and-worker-classes)). However, it is also possible to override such settings with command line options as follows.
 
 To use a custom worker class, you can pass in the `--worker-class` flag with the path to your worker:

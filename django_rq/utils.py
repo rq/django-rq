@@ -1,5 +1,8 @@
+import logging
 from collections import defaultdict
-from typing import Any
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any, TextIO
 
 from django.core.exceptions import ImproperlyConfigured
 from django.core.paginator import Paginator
@@ -383,3 +386,30 @@ def requeue_job(queue: Queue, job: Job) -> None:
 def reset_db_connections() -> None:
     for c in connections.all():
         c.close()
+
+
+@contextmanager
+def print_sql_queries(stream: TextIO) -> Iterator[None]:
+    """
+    Write the SQL queries that Django executes to `stream`, even if `DEBUG` is off.
+    Also applies to work horses that are forked inside this context.
+    """
+    logger = logging.getLogger('django.db.backends')
+    handler = logging.StreamHandler(stream)
+    handler.setLevel(logging.DEBUG)
+    handler.setFormatter(logging.Formatter('%(message)s'))
+
+    previous_level = logger.level
+    previous_cursors = [(c, c.force_debug_cursor) for c in connections.all()]
+
+    logger.addHandler(handler)
+    logger.setLevel(logging.DEBUG)
+    for c, _ in previous_cursors:
+        c.force_debug_cursor = True
+    try:
+        yield
+    finally:
+        for c, force_debug_cursor in previous_cursors:
+            c.force_debug_cursor = force_debug_cursor
+        logger.setLevel(previous_level)
+        logger.removeHandler(handler)
