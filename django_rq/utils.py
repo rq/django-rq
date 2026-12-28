@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from io import TextIOBase
 from typing import Any, TextIO
+from weakref import WeakKeyDictionary
 
 from django.core.exceptions import ImproperlyConfigured
 from django.core.paginator import Paginator
@@ -404,10 +405,11 @@ def print_sql_queries(stream: TextIO | TextIOBase) -> Iterator[None]:
 
     previous_level = logger.level
     previous_disabled = logger.disabled
-    previous_cursors: list[tuple[BaseDatabaseWrapper, bool]] = []
+    # Weak, so that the connections of finished threads are not kept
+    previous_cursors: WeakKeyDictionary[BaseDatabaseWrapper, bool] = WeakKeyDictionary()
 
     def enable_debug_cursor(connection, **kwargs):
-        previous_cursors.append((connection, connection.force_debug_cursor))
+        previous_cursors.setdefault(connection, connection.force_debug_cursor)
         connection.force_debug_cursor = True
 
     logger.addHandler(handler)
@@ -421,8 +423,7 @@ def print_sql_queries(stream: TextIO | TextIOBase) -> Iterator[None]:
         yield
     finally:
         connection_created.disconnect(enable_debug_cursor)
-        # Reversed, because a connection is added again if it reconnects
-        for c, force_debug_cursor in reversed(previous_cursors):
+        for c, force_debug_cursor in list(previous_cursors.items()):
             c.force_debug_cursor = force_debug_cursor
         logger.disabled = previous_disabled
         logger.setLevel(previous_level)
