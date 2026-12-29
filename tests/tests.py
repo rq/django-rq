@@ -659,6 +659,15 @@ class TemplateTagTest(DjangoRQTestCase):
             self.assertIsNotNone(time.tzinfo)
             self.assertEqual(time.strftime("%z"), '+0700')
 
+    def test_to_localtime_aware(self):
+        # An aware datetime already denotes an instant; its offset must not
+        # be overwritten with UTC, which would shift it by that offset.
+        with self.settings(TIME_ZONE='Asia/Jakarta'):
+            aware = datetime.datetime(2026, 4, 26, 17, 10, 24, tzinfo=datetime.timezone(datetime.timedelta(hours=7)))
+            self.assertEqual(to_localtime(aware), aware)
+            utc = datetime.datetime(2026, 4, 26, 10, 10, 24, tzinfo=datetime.timezone.utc)
+            self.assertEqual(to_localtime(utc).strftime('%Y-%m-%d %H:%M:%S %z'), '2026-04-26 17:10:24 +0700')
+
     def test_timestamp_tooltip(self):
         """Renders local time visibly with UTC in title; handles aware
         datetimes correctly; falsy input renders an em-dash."""

@@ -20,11 +20,17 @@ def redis_connection_label(connection):
 
 @register.filter
 def to_localtime(time):
-    """Converts naive datetime to localtime based on settings"""
+    """Converts datetime to localtime based on settings.
 
-    utc_time = time.replace(tzinfo=datetime.timezone.utc)
+    Naive datetimes are treated as UTC (RQ's storage convention). Aware
+    datetimes keep their own offset: stamping UTC over it with
+    ``replace(tzinfo=...)`` would silently shift the instant.
+    """
+
+    if timezone.is_naive(time):
+        time = time.replace(tzinfo=datetime.timezone.utc)
     to_zone = timezone.get_default_timezone()
-    return utc_time.astimezone(to_zone)
+    return time.astimezone(to_zone)
 
 
 @register.filter
