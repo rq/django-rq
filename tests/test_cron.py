@@ -64,6 +64,14 @@ class CronTest(DjangoRQTestCase):
         cron_job = scheduler.register(say_hello, 'default', interval=60, webhooks=[webhook])
         self.assertEqual(cron_job.job_options['webhooks'], [webhook])
 
+    @override_settings(RQ={'COMMIT_MODE': 'auto'})
+    def test_register_default_result_ttl(self):
+        """A cron job gets its queue's DEFAULT_RESULT_TTL unless result_ttl is passed, else RQ's 500."""
+        scheduler = DjangoCronScheduler()
+        for queue_name, kwargs, expected in (('test3', {}, 800), ('test3', {'result_ttl': 5}, 5), ('test', {}, 500)):
+            cron_job = scheduler.register(say_hello, queue_name, interval=60, **kwargs)
+            self.assertEqual(cron_job.job_options['result_ttl'], expected)
+
     @requires_job_history
     def test_register_with_name(self):
         """A cron job's name defaults to the function's import path and can be overridden."""

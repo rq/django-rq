@@ -117,12 +117,12 @@ class DjangoRQ(Queue):
         thread_queue.add(self, django_rq_method, args, kwargs)
         return None
 
-    def enqueue_call(self, *args, **kwargs):
-        # Only inject the DEFAULT_RESULT_TTL default here. RQ's enqueue_call
-        # creates the job and hands it to enqueue_job, where deferral happens.
-        queue_name = kwargs.get('queue_name') or self.name
-        kwargs['result_ttl'] = kwargs.get('result_ttl', get_result_ttl(queue_name))
-        return super().enqueue_call(*args, **kwargs)
+    def create_job(self, func, args=None, kwargs=None, timeout=None, result_ttl=None, *extra_args, **options):
+        # Every enqueue method builds its job here. RQ passes result_ttl=None when the caller gives none.
+        # The parameters mirror RQ's order, so result_ttl may also arrive positionally.
+        if result_ttl is None:
+            result_ttl = get_result_ttl(self.name)
+        return super().create_job(func, args, kwargs, timeout, result_ttl, *extra_args, **options)
 
     def enqueue_job(self, job, pipeline=None, at_front=False, unique=False, **kwargs):
         # Mirror RQ's signature so every argument may arrive positionally, then forward
@@ -242,12 +242,13 @@ def enqueue(func: Callable, *args, **kwargs) -> Job:
 
 def get_result_ttl(name: str = 'default') -> int | None:
     """
-    Returns the result ttl from RQ_QUEUES if found, otherwise from RQ
+    Returns the result ttl from RQ_QUEUES if found, otherwise from RQ.
+    Returns None when neither sets it, so RQ applies its own default.
     """
     from .settings import QUEUES
 
     RQ = getattr(settings, 'RQ', {})
-    return QUEUES[name].get('DEFAULT_RESULT_TTL', RQ.get('DEFAULT_RESULT_TTL'))
+    return QUEUES.get(name, {}).get('DEFAULT_RESULT_TTL', RQ.get('DEFAULT_RESULT_TTL'))
 
 
 """

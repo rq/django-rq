@@ -323,6 +323,19 @@ class QueuesTest(DjangoRQTestCase):
         self.assertEqual(queue.name, 'test_serializer')
         self.assertEqual(queue.serializer, rq.serializers.JSONSerializer)
 
+    @override_settings(RQ={'COMMIT_MODE': 'auto', 'DEFAULT_RESULT_TTL': 30})
+    def test_default_result_ttl(self):
+        """Every enqueue method applies DEFAULT_RESULT_TTL from RQ_QUEUES, then from RQ."""
+        queue, delay = get_queue('test3'), datetime.timedelta(minutes=1)
+        self.assertEqual(queue.enqueue(say_hello).result_ttl, 800)
+        self.assertEqual(queue.enqueue_in(delay, say_hello).result_ttl, 800)
+        self.assertEqual(queue.enqueue_many([Queue.prepare_data(say_hello)])[0].result_ttl, 800)
+        self.assertEqual(queue.enqueue(say_hello, result_ttl=5).result_ttl, 5)
+        self.assertEqual(queue.create_job(say_hello, None, None, None, 5).result_ttl, 5)
+        self.assertEqual(get_queue('test').enqueue(say_hello).result_ttl, 30)
+        queue = DjangoRQ('not_in_settings', connection=get_connection())
+        self.assertEqual(queue.enqueue_in(delay, say_hello).result_ttl, 30)
+
 
 @override_settings(RQ={'AUTOCOMMIT': True})
 class DecoratorTest(DjangoRQTestCase):

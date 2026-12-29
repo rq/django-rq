@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
+from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
 from django.test import TransactionTestCase, override_settings
@@ -113,7 +114,7 @@ class ThreadQueueTest(DjangoRQTestCase):
         self.assertEqual(deferred_job.func, divide)
         self.assertEqual(deferred_job.args, (1,))
         self.assertEqual(deferred_job.kwargs, {'b': 1})
-        self.assertEqual(deferred_job.result_ttl, None)
+        self.assertEqual(deferred_job.result_ttl, settings.RQ_QUEUES['default']['DEFAULT_RESULT_TTL'])
         self.assertEqual(deferred_job.timeout, queue._default_timeout)
 
         # enqueue_at is deferred the same way
