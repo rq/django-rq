@@ -84,12 +84,19 @@ def force_escape(text):
 
 
 @register.filter
+def stringify(values):
+    """Converts values to strings, since Django templates call any callable they resolve."""
+    return [str(value) for value in values]
+
+
+@register.filter
 def items(dictionary):
     """
     Explicitly calls `dictionary.items` function
     to avoid django from accessing the key `items` if any.
+    Values are converted to strings for the same reason as in `stringify`.
     """
-    return dictionary.items()
+    return [(key, str(value)) for key, value in dictionary.items()]
 
 
 @register.simple_tag(takes_context=True)
