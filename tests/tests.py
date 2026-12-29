@@ -1,7 +1,12 @@
 import datetime
+import gc
+import io
+import logging
 import os
 import sys
+import tempfile
 import time
+import weakref
 from typing import Any, cast
 from unittest import mock, skipIf
 from unittest.mock import PropertyMock, patch
@@ -11,6 +16,8 @@ import rq
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
+from django.db import connection
+from django.db.backends.signals import connection_created
 from django.test import override_settings
 from django.urls import reverse
 from django.utils.safestring import SafeString
@@ -28,10 +35,10 @@ from django_rq.jobs import get_job_class
 from django_rq.management.commands import rqworker
 from django_rq.queues import DjangoRQ, get_queue, get_queue_by_connection, get_queues
 from django_rq.templatetags.django_rq import force_escape, job_status, timestamp_tooltip, to_localtime
-from django_rq.utils import get_displayable_connection_kwargs, get_scheduler_pid
+from django_rq.utils import get_displayable_connection_kwargs, get_scheduler_pid, print_sql_queries
 from django_rq.workers import get_worker, get_worker_class
 from tests.base import DjangoRQTestCase
-from tests.fixtures import DummyJob, DummyQueue, DummyWorker, access_self, say_hello
+from tests.fixtures import DummyJob, DummyQueue, DummyWorker, access_self, run_sql_query, run_sql_query_in_thread, say_hello
 from tests.redis_config import REDIS_CONFIG_1
 
 try:
@@ -514,6 +521,60 @@ class WorkersTest(DjangoRQTestCase):
             setup_loghandlers_mock.reset_mock()
             call_command('rqworker', verbosity=verbosity, burst=True)
             setup_loghandlers_mock.assert_called_once_with(expected_level[verbosity])
+
+    def run_rqworker_and_capture_stderr(self, **options):
+        # Work horses write to the file descriptor they inherit, so use a real file
+        with tempfile.TemporaryFile('w+') as stderr:
+            call_command('rqworker', burst=True, stderr=stderr, **options)
+            stderr.seek(0)
+            return stderr.read()
+
+    def test_print_sql(self):
+        for worker_class in ['rq.worker.Worker', 'rq.worker.SimpleWorker']:
+            with self.subTest(worker_class=worker_class):
+                job = get_queue().enqueue(run_sql_query)
+                output = self.run_rqworker_and_capture_stderr(worker_class=worker_class, print_sql=True)
+                self.assertTrue(job.is_finished)
+                self.assertEqual(output.count("SELECT 'printed by --print-sql'"), 1)
+
+    def test_print_sql_in_job_thread(self):
+        job = get_queue().enqueue(run_sql_query_in_thread)
+        output = self.run_rqworker_and_capture_stderr(print_sql=True)
+        self.assertTrue(job.is_finished)
+        self.assertEqual(output.count("SELECT 'printed by --print-sql'"), 1)
+
+    def test_print_sql_does_not_keep_connections_of_threads(self):
+        connections = []
+
+        def add_connection(connection, **kwargs):
+            connections.append(weakref.ref(connection))
+
+        connection_created.connect(add_connection)
+        self.addCleanup(connection_created.disconnect, add_connection)
+        with print_sql_queries(io.StringIO()):
+            run_sql_query_in_thread()
+            gc.collect()
+            self.assertEqual([ref() for ref in connections], [None])
+
+    def test_print_sql_with_disabled_logger(self):
+        logger = logging.getLogger('django.db.backends')
+        get_queue().enqueue(run_sql_query)
+        with patch.object(logger, 'disabled', True):
+            output = self.run_rqworker_and_capture_stderr(print_sql=True)
+            self.assertTrue(logger.disabled)
+        self.assertEqual(output.count("SELECT 'printed by --print-sql'"), 1)
+
+    def test_print_sql_is_off_by_default(self):
+        job = get_queue().enqueue(run_sql_query)
+        output = self.run_rqworker_and_capture_stderr()
+        self.assertTrue(job.is_finished)
+        self.assertNotIn("SELECT 'printed by --print-sql'", output)
+
+    def test_print_sql_restores_logging(self):
+        logger = logging.getLogger('django.db.backends')
+        before = (logger.level, list(logger.handlers), connection.force_debug_cursor)
+        self.run_rqworker_and_capture_stderr(print_sql=True)
+        self.assertEqual((logger.level, logger.handlers, connection.force_debug_cursor), before)
 
 
 @skipIf(RQ_SCHEDULER_INSTALLED is False, 'RQ Scheduler not installed')
