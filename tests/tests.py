@@ -528,6 +528,17 @@ class SchedulerTest(DjangoRQTestCase):
         self.assertEqual(scheduler.queue_name, 'test')
         self.assert_connection_kwargs(scheduler.connection, config)
 
+    def test_get_scheduler_custom_job_class(self):
+        scheduler = get_scheduler('test', job_class='tests.fixtures.DummyJob')
+        job = scheduler.enqueue_at(datetime.datetime.now() + datetime.timedelta(days=1), divide, 1, 1)
+        self.assertIsInstance(job, DummyJob)
+        job.delete()
+
+    def test_get_scheduler_queue_job_class(self):
+        queue = get_queue('test', job_class=DummyJob)
+        self.assertIs(get_scheduler('test', queue=queue, job_class=Job).job_class, Job)
+        self.assertIs(get_scheduler('test', queue=queue).job_class, DummyJob)
+
     def test_get_scheduler_custom_connection(self):
         """
         Ensure get_scheduler respects the `connection` argument.
