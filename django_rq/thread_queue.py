@@ -12,7 +12,7 @@ def get_queue():
     Returns a temporary queue to store deferred enqueue calls before they're
     committed later in the request/response cycle. Each entry is a tuple of
     ``(queue, method_name, args, kwargs)`` where ``method_name`` is the RQ
-    method to run on ``queue`` (``'enqueue_job'`` or ``'enqueue_at'``).
+    method to run on ``queue`` (``'enqueue_job'``, ``'enqueue_many'`` or ``'enqueue_at'``).
 
     For example, if we call ``queue.enqueue(foo, bar='baz')`` during the
     request/response cycle, job_queue will look like:

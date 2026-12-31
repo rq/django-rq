@@ -92,14 +92,14 @@ class DjangoRQ(Queue):
 
         super().__init__(*args, **kwargs)
 
-    def enqueue_now(self, django_rq_method: str, *args: Any, **kwargs: Any) -> Job:
+    def enqueue_now(self, django_rq_method: str, *args: Any, **kwargs: Any) -> Job | list[Job]:
         """
-        Run RQ's own ``enqueue_job`` or ``enqueue_at`` right away, bypassing the
+        Run RQ's own enqueue method right away, bypassing the
         commit mode. Used to flush deferred calls (see ``thread_queue``).
         """
         return getattr(super(), django_rq_method)(*args, **kwargs)
 
-    def _enqueue_or_defer(self, django_rq_method: str, *args: Any, **kwargs: Any) -> Job | None:
+    def _enqueue_or_defer(self, django_rq_method: str, *args: Any, **kwargs: Any) -> Job | list[Job] | None:
         """
         Run the named RQ method now, or defer it according to this queue's commit mode.
 
@@ -128,6 +128,10 @@ class DjangoRQ(Queue):
         # Mirror RQ's signature so every argument may arrive positionally, then forward
         # them all by keyword: _enqueue_or_defer only recognises a pipeline passed as a keyword.
         return self._enqueue_or_defer('enqueue_job', job, pipeline=pipeline, at_front=at_front, unique=unique, **kwargs)
+
+    def enqueue_many(self, job_datas, pipeline=None, group_id=None):
+        # Consume one-shot iterables while the caller's transaction is still active.
+        return self._enqueue_or_defer('enqueue_many', tuple(job_datas), pipeline=pipeline, group_id=group_id)
 
     def enqueue_at(self, *args, **kwargs):
         # Also covers enqueue_in(): RQ implements it as self.enqueue_at(now() + delta, ...), so the
