@@ -1,4 +1,5 @@
 import threading
+from collections import deque
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -22,7 +23,9 @@ def get_queue():
     This implementation is heavily inspired by
     https://github.com/chrisdoble/django-celery-transactions
     """
-    return _thread_data.__dict__.setdefault("job_queue", [])
+    if not hasattr(_thread_data, "job_queue"):
+        _thread_data.job_queue = deque()
+    return _thread_data.job_queue
 
 
 def add(queue: 'DjangoRQ', method_name: str, args: tuple, kwargs: dict) -> None:
@@ -36,7 +39,7 @@ def commit(*args: Any, **kwargs: Any) -> None:
     delayed_queue = get_queue()
     try:
         while delayed_queue:
-            queue, method_name, args, kwargs = delayed_queue.pop(0)
+            queue, method_name, args, kwargs = delayed_queue.popleft()
             queue.enqueue_now(method_name, *args, **kwargs)
     finally:
         clear()

@@ -92,7 +92,7 @@ class ThreadQueueTest(DjangoRQTestCase):
         self.assertIn(scheduled.id, registry.get_job_ids())
         scheduled = queue.enqueue_in(timedelta(minutes=1), say_hello)
         self.assertIn(scheduled.id, registry.get_job_ids())
-        self.assertEqual(thread_queue.get_queue(), [])
+        self.assertFalse(thread_queue.get_queue())
 
     @override_settings(RQ={'AUTOCOMMIT': False})
     def test_enqueue_autocommit_off(self):
@@ -137,6 +137,25 @@ class ThreadQueueTest(DjangoRQTestCase):
         self.assertEqual(queue.count, 0)
         self.assertEqual(len(ScheduledJobRegistry(queue=queue)), 0)
 
+    def test_commit_drains_jobs_added_while_committing(self):
+        queue = mock.Mock()
+        pending = thread_queue.get_queue()
+        seen = []
+
+        def enqueue(method, value):
+            seen.append((method, value, len(pending)))
+            if value == 1:
+                thread_queue.add(queue, 'enqueue_job', (3,), {})
+
+        queue.enqueue_now.side_effect = enqueue
+        thread_queue.add(queue, 'enqueue_job', (1,), {})
+        thread_queue.add(queue, 'enqueue_at', (2,), {})
+
+        thread_queue.commit()
+
+        self.assertEqual(seen, [('enqueue_job', 1, 1), ('enqueue_at', 2, 1), ('enqueue_job', 3, 0)])
+        self.assertFalse(pending)
+
     def test_commit(self):
         """
         Ensure that commit_delayed_jobs properly enqueue jobs and clears
@@ -170,7 +189,7 @@ class ThreadQueueTest(DjangoRQTestCase):
         delayed_queue.append((queue, 'enqueue_job', (job,), {}))
         thread_queue.clear()
         delayed_queue = thread_queue.get_queue()
-        self.assertEqual(delayed_queue, [])
+        self.assertFalse(delayed_queue)
 
     def test_enqueue_now(self):
         """enqueue_now runs RQ's own method right away, ignoring the commit mode."""
@@ -178,7 +197,7 @@ class ThreadQueueTest(DjangoRQTestCase):
         registry = ScheduledJobRegistry(queue=queue)
         scheduled = queue.enqueue_now('enqueue_at', datetime(2030, 1, 1, tzinfo=timezone.utc), say_hello)
         self.assertIn(scheduled.id, registry.get_job_ids())
-        self.assertEqual(thread_queue.get_queue(), [])
+        self.assertFalse(thread_queue.get_queue())
 
     def test_explicit_pipeline_runs_immediately(self):
         """A caller-supplied pipeline is never deferred."""
@@ -189,7 +208,7 @@ class ThreadQueueTest(DjangoRQTestCase):
             scheduled = queue.enqueue_at(datetime(2030, 1, 1, tzinfo=timezone.utc), say_hello, pipeline=pipeline)
             self.assertIsNotNone(job)
             self.assertIsNotNone(scheduled)
-            self.assertEqual(thread_queue.get_queue(), [])
+            self.assertFalse(thread_queue.get_queue())
             # The jobs only reach the queue once the caller executes the pipeline
             self.assertEqual(queue.count, 0)
             pipeline.execute()
