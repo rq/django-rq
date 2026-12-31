@@ -70,6 +70,24 @@ class PrometheusTest(DjangoRQTestCase):
             self.assertIn(f'rq_jobs{{queue="{queue_name}",status="queued"}} 0.0', lines)
 
     @patch('django_rq.settings.QUEUES', RQ_QUEUES)
+    @patch('django_rq.stats_views.registry', None)
+    def test_metric_name_filter_is_request_local(self):
+        worker = get_worker('default', name='filtered')
+        worker.register_birth()
+        self.addCleanup(worker.register_death)
+
+        url = reverse('django_rq:metrics')
+        jobs = self.client.get(url, {'name[]': 'rq_jobs'})
+        self.assertContains(jobs, '# HELP rq_jobs ')
+        self.assertNotContains(jobs, '# HELP rq_workers ')
+
+        full = self.client.get(url)
+        self.assertContains(full, '# HELP rq_workers ')
+        workers = self.client.get(url, {'name[]': 'rq_workers'})
+        self.assertContains(workers, '# HELP rq_workers ')
+        self.assertNotContains(workers, '# HELP rq_jobs ')
+
+    @patch('django_rq.settings.QUEUES', RQ_QUEUES)
     def test_metrics_default(self):
         self.assertMetricsContain(
             {
