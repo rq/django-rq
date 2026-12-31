@@ -48,14 +48,16 @@ def prometheus_metrics(request):
         raise Http404('prometheus_client has not been installed; install using extra "django-rq[prometheus]"')
 
     if not registry:
-        registry = prometheus_client.CollectorRegistry(auto_describe=True)
-        registry.register(RQCollector())
+        new_registry = prometheus_client.CollectorRegistry(auto_describe=True)
+        new_registry.register(RQCollector())
+        registry = new_registry
 
     encoder, content_type = prometheus_client.exposition.choose_encoder(request.META.get('HTTP_ACCEPT', ''))
+    scrape_registry = registry
     if 'name[]' in request.GET:
-        registry = registry.restricted_registry(request.GET.getlist('name[]'))
+        scrape_registry = registry.restricted_registry(request.GET.getlist('name[]'))
 
-    return HttpResponse(encoder(registry), headers={'Content-Type': content_type})
+    return HttpResponse(encoder(scrape_registry), headers={'Content-Type': content_type})
 
 
 @never_cache
