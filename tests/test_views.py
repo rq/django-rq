@@ -129,7 +129,20 @@ class ViewTest(DjangoRQTestCase):
         response = self.client.get(url)
 
         self.assertIsInstance(response.context['jobs'][0], DummyJob)
+        
+    @override_settings(RQ={'AUTOCOMMIT': True, 'JOB_CLASS': 'tests.fixtures.DummyJob'})
+    def test_delete_failed_jobs_uses_configured_job_class(self):
+        queue = get_queue('default')
+        job = queue.enqueue(say_hello)
+        FailedJobRegistry(queue.name, queue.connection).add(job, 60)
 
+        url = reverse('admin:django_rq_delete_failed_jobs', args=[get_connection_index('default'), queue.name])
+        deleted = []
+        with mock.patch.object(DummyJob, 'delete', autospec=True, side_effect=lambda job, *a, **kw: deleted.append(job.id)):
+            self.client.post(url, {'queue_name': queue.name})
+
+        self.assertEqual(deleted, [job.id])
+        
     def test_job_details_with_webhooks(self):
         """Job webhooks are displayed on the job detail page (and hidden when absent)"""
         from rq.webhook import Webhook
