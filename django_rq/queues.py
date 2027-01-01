@@ -5,6 +5,7 @@ from typing import Any, cast
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
+from django.core.signals import got_request_exception, request_finished
 from django.db import connection, transaction
 from redis import Redis
 from rq.job import Job
@@ -91,6 +92,10 @@ class DjangoRQ(Queue):
         self._commit_mode = commit_mode
 
         super().__init__(*args, **kwargs)
+
+        if self._commit_mode == 'request_finished':
+            request_finished.connect(thread_queue.commit, weak=False)
+            got_request_exception.connect(thread_queue.clear, weak=False)
 
     def enqueue_now(self, django_rq_method: str, *args: Any, **kwargs: Any) -> Job | list[Job]:
         """

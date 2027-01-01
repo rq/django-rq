@@ -3,6 +3,7 @@ from unittest import mock
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
+from django.core.signals import got_request_exception, request_finished
 from django.db import transaction
 from django.test import TransactionTestCase, override_settings
 from django.urls import reverse
@@ -188,6 +189,21 @@ class ThreadQueueTest(DjangoRQTestCase):
         self.assertEqual(queue.count, 0)
         thread_queue.commit()
         self.assertEqual(queue.job_ids, ['first'])
+
+    @override_settings(RQ={'COMMIT_MODE': 'on_db_commit'})
+    def test_request_finished_override_for_batches(self):
+        # Undo the handlers installed by setUp() under the test settings.
+        for signal, handler in ((request_finished, thread_queue.commit), (got_request_exception, thread_queue.clear)):
+            if signal.disconnect(handler):
+                self.addCleanup(signal.connect, handler)
+
+        queue = get_queue(commit_mode='request_finished')
+        queue.enqueue_many([queue.prepare_data(say_hello, job_id='discarded')])
+        got_request_exception.send(sender=self.__class__, request=None)
+        queue.enqueue_many([queue.prepare_data(say_hello, job_id='sent')])
+        self.assertEqual(queue.count, 0)
+        request_finished.send(sender=self.__class__)
+        self.assertEqual(queue.job_ids, ['sent'])
 
     def test_explicit_pipeline_runs_immediately(self):
         """A caller-supplied pipeline is never deferred."""
