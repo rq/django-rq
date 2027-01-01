@@ -508,6 +508,8 @@ Available commit modes:
 
 The `on_db_commit` mode is recommended when your jobs depend on database state, as it ensures the job won't run until the data it depends on has been committed. This prevents race conditions where a job tries to access data that hasn't been committed.
 
+`queue.enqueue_many()` returns `None` when the batch is deferred and a list of jobs when enqueued immediately. Passing an explicit Redis pipeline bypasses deferral so the caller controls when it executes.
+
 ```python
 from django.db import transaction
 

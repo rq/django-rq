@@ -1,13 +1,9 @@
-from django.core.signals import got_request_exception, request_finished
 from django.db import models
 
-from . import thread_queue
 from .queues import get_commit_mode
 
-# Wire up request finished/exception signal only for the request_finished mode
-if get_commit_mode() == 'request_finished':
-    request_finished.connect(thread_queue.commit)
-    got_request_exception.connect(thread_queue.clear)
+# Validate the global mode at startup even if individual queues override it.
+get_commit_mode()
 
 
 class Dashboard(models.Model):

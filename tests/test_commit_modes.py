@@ -3,6 +3,7 @@ from unittest import mock
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
+from django.core.signals import got_request_exception, request_finished
 from django.db import transaction
 from django.test import TransactionTestCase, override_settings
 from django.urls import reverse
@@ -180,12 +181,37 @@ class ThreadQueueTest(DjangoRQTestCase):
         self.assertIn(scheduled.id, registry.get_job_ids())
         self.assertEqual(thread_queue.get_queue(), [])
 
+    def test_enqueue_many_captures_batch_until_request_finishes(self):
+        queue = get_queue()
+        batch = [queue.prepare_data(say_hello, job_id='first')]
+        self.assertIsNone(queue.enqueue_many(iter(batch)))
+        batch.clear()
+        self.assertEqual(queue.count, 0)
+        thread_queue.commit()
+        self.assertEqual(queue.job_ids, ['first'])
+
+    @override_settings(RQ={'COMMIT_MODE': 'on_db_commit'})
+    def test_request_finished_override_for_batches(self):
+        # Undo the handlers installed by setUp() under the test settings.
+        for signal, handler in ((request_finished, thread_queue.commit), (got_request_exception, thread_queue.clear)):
+            if signal.disconnect(handler):
+                self.addCleanup(signal.connect, handler)
+
+        queue = get_queue(commit_mode='request_finished')
+        queue.enqueue_many([queue.prepare_data(say_hello, job_id='discarded')])
+        got_request_exception.send(sender=self.__class__, request=None)
+        queue.enqueue_many([queue.prepare_data(say_hello, job_id='sent')])
+        self.assertEqual(queue.count, 0)
+        request_finished.send(sender=self.__class__)
+        self.assertEqual(queue.job_ids, ['sent'])
+
     def test_explicit_pipeline_runs_immediately(self):
         """A caller-supplied pipeline is never deferred."""
         queue = get_queue()
         registry = ScheduledJobRegistry(queue=queue)
         with queue.connection.pipeline() as pipeline:
             job = queue.enqueue(say_hello, pipeline=pipeline)
+            batch = queue.enqueue_many([queue.prepare_data(say_hello)], pipeline)
             scheduled = queue.enqueue_at(datetime(2030, 1, 1, tzinfo=timezone.utc), say_hello, pipeline=pipeline)
             self.assertIsNotNone(job)
             self.assertIsNotNone(scheduled)
@@ -195,6 +221,7 @@ class ThreadQueueTest(DjangoRQTestCase):
             pipeline.execute()
 
         self.assertIn(job.id, queue.job_ids)
+        self.assertIn(batch[0].id, queue.job_ids)
         self.assertIn(scheduled.id, registry.get_job_ids())
 
     @override_settings(RQ={'AUTOCOMMIT': False})
@@ -233,25 +260,26 @@ class OnDbCommitTest(TransactionTestCase):
         self.addCleanup(reset_state, self.queue)
 
     def enqueue_with_every_api(self):
-        """Call enqueue, enqueue_at and enqueue_in once each, using the API name as the job id."""
+        """Call each enqueue API once, using the API name as the job id."""
         queue = self.queue
         job = queue.enqueue(say_hello, job_id='enqueue')
         scheduled = queue.enqueue_at(datetime(2030, 1, 1, tzinfo=timezone.utc), say_hello, job_id='enqueue_at')
         delayed = queue.enqueue_in(timedelta(minutes=1), say_hello, job_id='enqueue_in')
-        return job, scheduled, delayed
+        batch = queue.enqueue_many([queue.prepare_data(say_hello, job_id='enqueue_many')])
+        return job, scheduled, delayed, batch
 
     def test_job_enqueued_after_transaction_commits(self):
         """Jobs should be enqueued or scheduled only after the transaction commits."""
         with transaction.atomic():
-            job, scheduled, delayed = self.enqueue_with_every_api()
+            job, scheduled, delayed, batch = self.enqueue_with_every_api()
             # Inside transaction, every API returns None (deferred via on_commit)
             self.assertIsNone(job)
             self.assertIsNone(scheduled)
             self.assertIsNone(delayed)
+            self.assertIsNone(batch)
             self.assertEqual(self.queue.count, 0)
 
-        # After transaction commits, enqueue is queued, enqueue_at + enqueue_in are scheduled
-        self.assertEqual(self.queue.job_ids, ['enqueue'])
+        self.assertEqual(self.queue.job_ids, ['enqueue', 'enqueue_many'])
         self.assertEqual(sorted(self.registry.get_job_ids()), ['enqueue_at', 'enqueue_in'])
 
     def test_job_discarded_on_rollback(self):
@@ -268,10 +296,11 @@ class OnDbCommitTest(TransactionTestCase):
     def test_job_enqueued_immediately_without_transaction(self):
         """Jobs should be enqueued immediately when not in a transaction.
 
-        When not in an atomic block, each API should return the Job object
+        When not in an atomic block, each API should return the job or jobs
         and write to Redis immediately (short-circuit optimization).
         """
-        job, scheduled, delayed = self.enqueue_with_every_api()
+        job, scheduled, delayed, batch = self.enqueue_with_every_api()
+        self.assertIn(batch[0].id, self.queue.job_ids)
         self.assertIn(job.id, self.queue.job_ids)
         self.assertIn(scheduled.id, self.registry.get_job_ids())
         self.assertIn(delayed.id, self.registry.get_job_ids())
